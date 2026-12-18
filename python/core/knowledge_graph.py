@@ -1,36 +1,9 @@
-"""知识图谱模块 — Neo4j 封装 + 图遍历根因分析
-
-核心设计（面试重点）：
-
-节点类型：
-  - Service:  微服务（order-service, payment-service...）
-  - Pod:      K8s Pod 实例
-  - Node:     物理/虚拟机节点
-  - Metric:   监控指标
-  - Alert:    告警记录
-  - Change:   变更记录
-
-关系类型：
-  - DEPENDS_ON:  服务依赖（order-service → payment-service）
-  - RUNS_ON:     部署关系（Pod → Node）
-  - MONITORS:    监控关系（Metric → Service）
-  - TRIGGERED:   告警触发（Alert → Service）
-  - CAUSED_BY:   因果关系（Alert → Change）
-
-根因分析算法：
-  1. 反向 BFS：从告警节点沿 DEPENDS_ON 反向遍历
-  2. PageRank 变体：计算故障传播影响力
-  3. 时间关联：变更记录时间 vs 告警时间的相关性
-
-支持两种模式：
-  - Neo4j 模式：连接真实 Neo4j 数据库
-  - 内存模式：不依赖外部数据库，本地开发/面试 Demo 用
-"""
-
+"""服务依赖拓扑。DEPENDS_ON 从调用方指向依赖；影响评估沿反向边遍历。"""
 import logging
 from collections import defaultdict, deque
-from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any
+
+from core.clock import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +16,7 @@ class ServiceNode:
         name: str,
         service_type: str = "microservice",
         namespace: str = "production",
-        labels: Optional[dict] = None,
+        labels: dict | None = None,
     ):
         self.name = name
         self.service_type = service_type
@@ -59,7 +32,7 @@ class Relationship:
         source: str,
         target: str,
         rel_type: str,
-        properties: Optional[dict] = None,
+        properties: dict | None = None,
     ):
         self.source = source
         self.target = target
@@ -76,12 +49,12 @@ class InMemoryKnowledgeGraph:
         self._adjacency: dict[str, list[tuple[str, str, dict]]] = defaultdict(list)
         self._reverse_adjacency: dict[str, list[tuple[str, str, dict]]] = defaultdict(list)
 
-    def add_node(self, name: str, node_type: str, properties: Optional[dict] = None) -> None:
+    def add_node(self, name: str, node_type: str, properties: dict | None = None) -> None:
         self._nodes[name] = {
             "name": name,
             "type": node_type,
             "properties": properties or {},
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": utcnow().isoformat(),
         }
 
     def add_relationship(
@@ -89,14 +62,14 @@ class InMemoryKnowledgeGraph:
         source: str,
         target: str,
         rel_type: str,
-        properties: Optional[dict] = None,
+        properties: dict | None = None,
     ) -> None:
         rel = Relationship(source, target, rel_type, properties)
         self._edges.append(rel)
         self._adjacency[source].append((target, rel_type, properties or {}))
         self._reverse_adjacency[target].append((source, rel_type, properties or {}))
 
-    def get_node(self, name: str) -> Optional[dict[str, Any]]:
+    def get_node(self, name: str) -> dict[str, Any] | None:
         return self._nodes.get(name)
 
     def get_dependencies(self, service: str) -> list[str]:
@@ -149,34 +122,19 @@ class InMemoryKnowledgeGraph:
     def reverse_bfs_trace(
         self, start: str, rel_type: str = "DEPENDS_ON", max_depth: int = 5
     ) -> list[str]:
-        """反向 BFS：从告警节点找到所有可能的根因源
-
-        面试要点：根因分析的核心算法之一
-        - 从告警服务出发，沿依赖关系反向遍历
-        - 找到叶子节点（没有进一步依赖的节点）作为根因候选
-        """
+        """按反向关系遍历，省略起点，保留旧接口供拓扑查询使用。"""
+        seen = {start}
+        queue = deque([(start, 0)])
         result = []
-        queue: deque[tuple[str, int]] = deque()
-        queue.append((start, 0))
-        visited = {start}
-
         while queue:
-            current, depth = queue.popleft()
+            node, depth = queue.popleft()
             if depth >= max_depth:
                 continue
-
-            deps = self.get_dependencies(current)
-
-            if not deps:
-                result.append(current)
-                continue
-
-            for dep in deps:
-                if dep not in visited:
-                    visited.add(dep)
-                    result.append(dep)
-                    queue.append((dep, depth + 1))
-
+            for caller, edge, _ in self._reverse_adjacency.get(node, []):
+                if edge == rel_type and caller not in seen:
+                    seen.add(caller)
+                    result.append(caller)
+                    queue.append((caller,depth+1))
         return result
 
     def find_recent_changes(self, service: str, within_hours: int = 24) -> list[dict]:
@@ -189,16 +147,31 @@ class InMemoryKnowledgeGraph:
                 changes.append({"service": svc, "change": change})
         return changes
 
-    def compute_impact_score(self, service: str) -> float:
-        """计算服务的影响力得分（简化版 PageRank）
+    def services(self) -> set[str]:
+        return {k for k, node in self._nodes.items()
+                if node["type"] not in {"host", "pod", "node", "metric", "change", "alert"}}
 
-        面试要点：
-        - 被越多服务依赖的节点，影响力越大
-        - 类似 PageRank 的思想，但简化为一步传播
-        """
-        dependents = self.get_dependents(service)
-        total_services = max(len(self._nodes), 1)
-        return len(dependents) / total_services
+    def reachable(self, start: str, *, upstream: bool = False) -> list[str]:
+        """默认沿调用方向；评估变更影响时，反向遍历所有直接与间接调用方。"""
+        nodes = self.services()
+        if start not in nodes:
+            return []
+        adjacent = self.get_dependents if upstream else self.get_dependencies
+        queue = deque([start])
+        seen = {start}
+        order = []
+        while queue:
+            node = queue.popleft()
+            order.append(node)
+            for other in sorted(adjacent(node)):
+                if other in nodes and other not in seen:
+                    seen.add(other)
+                    queue.append(other)
+        return order
+
+    def compute_impact_score(self, service: str) -> float:
+        affected = self.reachable(service, upstream=True)
+        return len(affected) / len(self.services()) if affected else 1.0
 
     def get_topology_summary(self) -> dict[str, Any]:
         return {
@@ -225,6 +198,21 @@ class Neo4jKnowledgeGraph:
     def close(self) -> None:
         self._driver.close()
 
+    def snapshot(self) -> InMemoryKnowledgeGraph:
+        """一次只读查询，保留孤立服务。"""
+        graph = InMemoryKnowledgeGraph()
+        with self._driver.session() as session:
+            rows = session.run("""
+                MATCH (s:Service)
+                OPTIONAL MATCH (s)-[:DEPENDS_ON]->(d:Service)
+                RETURN s.name AS service, properties(s) AS props, collect(d.name) AS deps
+            """)
+            for row in rows:
+                graph.add_node(row["service"], "service", row["props"])
+                for target in row["deps"]:
+                    graph.add_relationship(row["service"], target, "DEPENDS_ON")
+        return graph
+
     def init_schema(self) -> None:
         """初始化图模式（索引和约束）"""
         with self._driver.session() as session:
@@ -233,7 +221,7 @@ class Neo4jKnowledgeGraph:
             session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (n:Node) REQUIRE n.name IS UNIQUE")
             session.run("CREATE INDEX IF NOT EXISTS FOR (a:Alert) ON (a.timestamp)")
 
-    def add_service(self, name: str, properties: Optional[dict] = None) -> None:
+    def add_service(self, name: str, properties: dict | None = None) -> None:
         props = properties or {}
         with self._driver.session() as session:
             session.run(

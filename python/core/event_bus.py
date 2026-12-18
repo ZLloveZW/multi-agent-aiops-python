@@ -13,10 +13,12 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from collections import defaultdict
-from datetime import datetime
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 from pydantic import BaseModel
+
+from core.clock import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -62,15 +64,15 @@ class InMemoryEventBus(EventBus):
         self._event_log.append({
             "topic": topic,
             "event": event_data,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": utcnow().isoformat(),
         })
         logger.info(f"[EventBus] Published to {topic}: {event_data.get('event_type', 'unknown')}")
 
         for group_id, handler in self._subscribers.get(topic, []):
             try:
                 await handler(event_data)
-            except Exception as e:
-                logger.error(f"[EventBus] Handler error in group {group_id}: {e}")
+            except Exception:
+                logger.exception("[EventBus] Handler error in group %s", group_id)
 
     async def subscribe(
         self, topic: str, group_id: str, handler: Callable
@@ -159,7 +161,7 @@ class KafkaEventBus(EventBus):
                     await handler(event_data)
                     consumer.commit(asynchronous=False)
                 except Exception as e:
-                    logger.error(f"[KafkaEventBus] Handler error: {e}")
+                    logger.exception("[KafkaEventBus] Handler failed")
                     await self._send_to_dlq(topic, msg.value(), str(e))
 
         self._consumers.append((_consume_loop, consumer))

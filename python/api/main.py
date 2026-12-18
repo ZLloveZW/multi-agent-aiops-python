@@ -1,126 +1,186 @@
-"""FastAPI 主入口 — AIOps 多 Agent 系统 API
-
-提供 REST API 用于：
-1. 触发事件处理工作流
-2. 查询工作流状态和历史
-3. 查看知识图谱拓扑
-4. 运行异常检测 Demo
-5. Prometheus 指标暴露
-"""
+"""FastAPI 入口。使用一个 worker 维护服务内的基线与收集窗口。"""
 
 import asyncio
 import logging
+import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime
-from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field, FiniteFloat, StrictBool, model_validator
 
+from agents.heal_agent import ApprovalConflict
+from config.settings import settings
+from core.clock import utcnow
 from core.event_bus import InMemoryEventBus
+from core.knowledge_graph import Neo4jKnowledgeGraph, create_demo_knowledge_graph
 from core.orchestrator import Orchestrator
-from core.knowledge_graph import create_demo_knowledge_graph, InMemoryKnowledgeGraph
-from models.events import IncidentState, Severity
 from models.time_series import EnsembleDetector, generate_demo_metrics
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
-)
+event_bus = InMemoryEventBus()
+orchestrator = None
+knowledge_graph = None
 logger = logging.getLogger(__name__)
 
-event_bus = InMemoryEventBus()
-orchestrator: Optional[Orchestrator] = None
-knowledge_graph: Optional[InMemoryKnowledgeGraph] = None
-incident_history: list[dict[str, Any]] = []
+
+async def collect_due(flow, done):
+    while not done.is_set():
+        try:
+            await asyncio.wait_for(done.wait(), timeout=0.5)
+        except TimeoutError:
+            try:
+                await flow.flush()
+            except Exception:
+                logger.exception("failed to finalize alert window")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global orchestrator, knowledge_graph
-
+    if settings.use_neo4j:
+        neo = Neo4jKnowledgeGraph(settings.neo4j_uri, settings.neo4j_user, settings.neo4j_password)
+        try:
+            knowledge_graph = await asyncio.to_thread(neo.snapshot)
+        finally:
+            neo.close()
+    else:
+        knowledge_graph = create_demo_knowledge_graph()
     await event_bus.start()
-    orchestrator = Orchestrator(event_bus)
-    knowledge_graph = create_demo_knowledge_graph()
-
-    logger.info("AIOps Multi-Agent System started")
-    yield
-
-    await event_bus.stop()
-    logger.info("AIOps Multi-Agent System stopped")
-
-
-app = FastAPI(
-    title="Multi-Agent AIOps System",
-    description="企业级多 Agent 智能运维系统 API",
-    version="1.0.0",
-    lifespan=lifespan,
-)
+    orchestrator = Orchestrator(event_bus, knowledge_graph, settings)
+    done = asyncio.Event()
+    task = asyncio.create_task(collect_due(orchestrator, done))
+    try:
+        yield
+    finally:
+        done.set()
+        await task
+        orchestrator.close()
+        await event_bus.stop()
 
 
-class TriggerRequest(BaseModel):
-    metric_name: Optional[str] = None
-    metric_value: Optional[float] = None
-    target_service: Optional[str] = None
-    labels: Optional[dict[str, str]] = None
+app = FastAPI(title="AIOps", version="2.0.0", lifespan=lifespan)
+
+
+class TriggerRequest(BaseModel, extra="forbid"):
+    metric_name: str | None = Field(default=None, min_length=1, max_length=128)
+    metric_value: FiniteFloat | None = None
+    target_service: str | None = Field(default=None, min_length=1, max_length=128)
+    labels: dict[str, str] = Field(default_factory=dict)
+    trace_id: str | None = Field(default=None, min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def complete(self):
+        if self.model_fields_set and (
+            not self.metric_name or self.metric_value is None or not self.target_service
+        ):
+            raise ValueError("metric_name, metric_value and target_service are required together")
+        if self.trace_id and self.labels.get("trace_id", self.trace_id) != self.trace_id:
+            raise ValueError("conflicting trace IDs")
+        return self
+
+
+class Decision(BaseModel, extra="forbid"):
+    approved: StrictBool
+    digest: str = Field(pattern="^[a-f0-9]{64}$")
+    reason: str = Field(min_length=1, max_length=512)
 
 
 class MetricDataRequest(BaseModel):
-    values: list[float]
-    current_value: float
+    values: list[FiniteFloat] = Field(max_length=10000)
+    current_value: FiniteFloat
+
+
+def present(state):
+    h, c, a = state.heal_event, state.change_event, state.alert_event
+    return {
+        "incident_id": state.incident_id,
+        "status": state.status,
+        "mode": "sandbox",
+        "alert": (
+            {
+                "name": a.alert_name,
+                "severity": a.severity,
+                "service": a.target_service,
+                "metric": a.metric_name,
+                "value": a.metric_value,
+            }
+            if a
+            else None
+        ),
+        "alerts": state.alerts,
+        "related_services": state.related_services,
+        "rca": state.rca_event,
+        "heal": (
+            {
+                **h.model_dump(),
+                "level": h.heal_level,
+                "action": h.action_type,
+                "dry_run": h.dry_run_result,
+                "result": h.execution_result,
+            }
+            if h
+            else None
+        ),
+        "change": ({**c.model_dump(), "status": c.approval_status} if c else None),
+        "audit": state.audit,
+        "workflow": orchestrator.get_workflow_status(),
+    }
 
 
 @app.get("/")
 async def root():
     return {
         "service": "Multi-Agent AIOps System",
-        "version": "1.0.0",
-        "agents": ["monitor", "rca", "heal", "change"],
+        "version": app.version,
+        "agents": ["monitor", "rca", "heal"],
+        "mode": "sandbox",
         "status": "running",
     }
 
 
 @app.post("/api/v1/incidents/trigger")
 async def trigger_incident(request: TriggerRequest):
-    """触发一次完整的故障处理工作流"""
     metadata = {}
     if request.metric_name:
         metadata["metric_data"] = {
             "metric_name": request.metric_name,
             "value": request.metric_value,
-            "service": request.target_service or "unknown",
-            "labels": request.labels or {},
+            "service": request.target_service,
+            "labels": request.labels,
+            "trace_id": request.trace_id,
         }
-
-    state = await orchestrator.run(metadata=metadata)
-
-    result = {
-        "incident_id": state.incident_id,
-        "status": state.status,
-        "alert": _serialize_alert(state),
-        "rca": _serialize_rca(state),
-        "heal": _serialize_heal(state),
-        "change": _serialize_change(state),
-        "workflow": orchestrator.get_workflow_status(),
-    }
-
-    incident_history.append(result)
-    return result
+    return present(await orchestrator.run(metadata=metadata))
 
 
 @app.get("/api/v1/incidents")
 async def list_incidents():
-    """查看事件处理历史"""
-    return {"total": len(incident_history), "incidents": incident_history[-50:]}
+    async with orchestrator.lock:
+        saved = await asyncio.to_thread(orchestrator.heal.latest)
+        items = list(orchestrator.monitor.pending.values()) + saved
+    return {"total": len(items), "incidents": [present(x) for x in items]}
 
 
 @app.get("/api/v1/incidents/{incident_id}")
 async def get_incident(incident_id: str):
-    """查看单个事件详情"""
-    for inc in incident_history:
-        if inc["incident_id"] == incident_id:
-            return inc
-    raise HTTPException(status_code=404, detail="Incident not found")
+    async with orchestrator.lock:
+        state = await asyncio.to_thread(orchestrator.get_checkpoint, incident_id)
+    if not state:
+        raise HTTPException(404, "Incident not found")
+    return present(state)
+
+
+@app.post("/api/v1/incidents/{incident_id}/approval")
+async def approve(incident_id: str, request: Decision, authorization: str = Header("")):
+    token = settings.approval_token
+    if not token or not token.get_secret_value():
+        raise HTTPException(503, "Configure AIOPS_APPROVAL_TOKEN to enable approval")
+    expected = "Bearer " + token.get_secret_value()
+    if not secrets.compare_digest(authorization.encode(), expected.encode()):
+        raise HTTPException(403, "Invalid approval token")
+    try:
+        state = await orchestrator.resume(incident_id, actor="oncall", **request.model_dump())
+    except ApprovalConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return present(state)
 
 
 @app.get("/api/v1/topology")
@@ -153,7 +213,7 @@ async def get_service_dependencies(service: str):
 
 
 @app.post("/api/v1/anomaly/detect")
-async def detect_anomaly(request: MetricDataRequest):
+def detect_anomaly(request: MetricDataRequest):
     """运行异常检测 Demo"""
     detector = EnsembleDetector(min_votes=2)
     is_anomaly, score, results = detector.detect(request.values, request.current_value)
@@ -176,7 +236,7 @@ async def detect_anomaly(request: MetricDataRequest):
 
 
 @app.get("/api/v1/anomaly/demo")
-async def anomaly_detection_demo():
+def anomaly_detection_demo():
     """异常检测演示：自动生成数据并检测"""
     values, labels = generate_demo_metrics(200, inject_anomaly=True)
 
@@ -188,12 +248,14 @@ async def anomaly_detection_demo():
         current = values[i]
         is_anomaly, score, _ = detector.detect(history, current)
         if is_anomaly:
-            anomalies_found.append({
-                "index": i,
-                "value": round(current, 2),
-                "score": round(score, 3),
-                "actual_anomaly": labels[i] == 1.0,
-            })
+            anomalies_found.append(
+                {
+                    "index": i,
+                    "value": round(current, 2),
+                    "score": round(score, 3),
+                    "actual_anomaly": labels[i] == 1.0,
+                }
+            )
 
     return {
         "total_points": len(values),
@@ -213,50 +275,4 @@ async def get_agent_status():
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy", "timestamp": datetime.utcnow().isoformat()}
-
-
-def _serialize_alert(state: IncidentState) -> Optional[dict]:
-    if not state.alert_event:
-        return None
-    return {
-        "name": state.alert_event.alert_name,
-        "severity": state.alert_event.severity.value,
-        "service": state.alert_event.target_service,
-        "metric": state.alert_event.metric_name,
-        "value": state.alert_event.metric_value,
-    }
-
-
-def _serialize_rca(state: IncidentState) -> Optional[dict]:
-    if not state.rca_event:
-        return None
-    return {
-        "root_cause": state.rca_event.root_cause,
-        "confidence": state.rca_event.confidence,
-        "affected_services": state.rca_event.affected_services[:5],
-        "suggested_actions": state.rca_event.suggested_actions,
-    }
-
-
-def _serialize_heal(state: IncidentState) -> Optional[dict]:
-    if not state.heal_event:
-        return None
-    return {
-        "action": state.heal_event.action_type,
-        "level": state.heal_event.heal_level.value,
-        "blast_radius": state.heal_event.blast_radius,
-        "dry_run": state.heal_event.dry_run_result,
-        "result": state.heal_event.execution_result,
-    }
-
-
-def _serialize_change(state: IncidentState) -> Optional[dict]:
-    if not state.change_event:
-        return None
-    return {
-        "status": state.change_event.approval_status,
-        "risk_score": state.change_event.risk_score,
-        "approver": state.change_event.approver,
-        "reason": state.change_event.reason,
-    }
+    return {"status": "healthy", "timestamp": utcnow().isoformat()}

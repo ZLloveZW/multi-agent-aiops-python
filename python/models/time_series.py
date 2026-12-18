@@ -36,8 +36,6 @@ A: 投票机制 — 至少 2/3 算法同时判定为异常才报警，减少误�
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Optional
 
 import numpy as np
 
@@ -74,12 +72,7 @@ class ThreeSigmaDetector:
         mean = float(arr.mean())
         std = float(arr.std())
 
-        if std == 0:
-            return AnomalyResult(
-                is_anomaly=False, score=0.0, algorithm="3-sigma",
-                threshold=self._sigma, current_value=current, expected_value=mean,
-            )
-
+        std = max(std, abs(mean) * 0.005, 1e-8)
         z_score = abs(current - mean) / std
         is_anomaly = z_score > self._sigma
 
@@ -117,12 +110,7 @@ class EWMADetector:
             ewma_var = self._alpha * diff ** 2 + (1 - self._alpha) * ewma_var
 
         ewma_std = float(np.sqrt(ewma_var))
-        if ewma_std == 0:
-            return AnomalyResult(
-                is_anomaly=False, score=0.0, algorithm="ewma",
-                threshold=self._threshold, current_value=current, expected_value=round(ewma, 3),
-            )
-
+        ewma_std = max(ewma_std, abs(ewma) * 0.005, 1e-8)
         deviation = abs(current - ewma) / ewma_std
         is_anomaly = deviation > self._threshold
 
@@ -166,7 +154,7 @@ class IsolationForestDetector:
         prediction = clf.predict(current_arr)
         score = float(-clf.decision_function(current_arr)[0])
 
-        is_anomaly = prediction[0] == -1
+        is_anomaly = bool(prediction[0] == -1)
 
         return AnomalyResult(
             is_anomaly=is_anomaly,
@@ -208,7 +196,7 @@ class MultiDimensionalIFDetector:
         score = float(-clf.decision_function(current_arr)[0])
 
         return AnomalyResult(
-            is_anomaly=prediction[0] == -1,
+            is_anomaly=bool(prediction[0] == -1),
             score=round(score, 3),
             algorithm="multi_dim_if",
             threshold=self._contamination,
@@ -224,7 +212,7 @@ class EnsembleDetector:
     面试要点：
     - 投票机制：至少 K/N 个算法同意才判定异常
     - 减少误报（False Positive）
-    - 不同算法互补：3-sigma 检测突变，EWMA 检测漂移，IF 检测多维异常
+    - 不同算法互补：3-sigma 检测突变，EWMA 检测漂移，IF 检测单指标离群点
     """
 
     def __init__(self, min_votes: int = 2):
@@ -241,7 +229,7 @@ class EnsembleDetector:
         votes = sum(1 for r in results if r.is_anomaly)
         max_score = max((r.score for r in results), default=0.0)
 
-        is_anomaly = votes >= self._min_votes
+        is_anomaly = len(values) >= 20 and votes >= self._min_votes
 
         if is_anomaly:
             logger.info(

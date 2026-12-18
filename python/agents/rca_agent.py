@@ -1,69 +1,19 @@
-"""根因分析 Agent — 知识图谱遍历 + 因果推断 + 多源关联
-
-核心功能：
-1. 从知识图谱获取服务拓扑，沿依赖链路追踪故障传播路径
-2. 多源证据关联：指标异常 + 日志模式 + 变更记录
-3. 贝叶斯推理计算根因置信度
-4. 输出根因报告和建议修复动作
-
-面试重点：
-- 知识图谱节点：Service / Pod / Node / Metric / Alert
-- 知识图谱边：DEPENDS_ON / RUNS_ON / MONITORS / CAUSES
-- 图遍历策略：从告警节点反向 BFS，找到第一个「因」节点
-- 贝叶斯推理：P(根因|症状) = P(症状|根因) * P(根因) / P(症状)
-"""
+"""基于聚合事件与拓扑快照推断根因。保留原有启发式故障模式。"""
 
 import logging
-from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from agents.base_agent import BaseAgent
 from core.event_bus import EventBus
+from core.knowledge_graph import create_demo_knowledge_graph
 from models.events import (
     AgentType,
-    AlertEvent,
-    EventType,
     IncidentState,
     RCAEvent,
-    Severity,
 )
 
 logger = logging.getLogger(__name__)
 
-
-# 模拟的知识图谱数据（实际生产中从 Neo4j 查询）
-MOCK_SERVICE_TOPOLOGY = {
-    "order-service": {
-        "depends_on": ["payment-service", "inventory-service", "user-service"],
-        "runs_on": "node-1",
-        "recent_changes": ["deploy v2.3.1 at 2026-04-05 14:00"],
-    },
-    "payment-service": {
-        "depends_on": ["mysql-primary", "redis-cache"],
-        "runs_on": "node-2",
-        "recent_changes": [],
-    },
-    "inventory-service": {
-        "depends_on": ["mysql-primary", "elasticsearch"],
-        "runs_on": "node-1",
-        "recent_changes": ["config change: max_connections 100→200"],
-    },
-    "user-service": {
-        "depends_on": ["mysql-replica", "redis-cache"],
-        "runs_on": "node-3",
-        "recent_changes": [],
-    },
-    "mysql-primary": {
-        "depends_on": [],
-        "runs_on": "node-2",
-        "recent_changes": [],
-    },
-    "redis-cache": {
-        "depends_on": [],
-        "runs_on": "node-3",
-        "recent_changes": [],
-    },
-}
 
 # 常见故障模式与根因的映射
 FAULT_PATTERNS = {
@@ -152,7 +102,7 @@ class RCAAgent(BaseAgent):
 
     def __init__(self, event_bus: EventBus, knowledge_graph=None):
         super().__init__(AgentType.RCA, event_bus, "RCAAgent")
-        self._kg = knowledge_graph
+        self._kg = knowledge_graph or create_demo_knowledge_graph()
         self._reasoner = BayesianReasoner()
 
     async def process(self, state: IncidentState) -> IncidentState:
@@ -163,21 +113,41 @@ class RCAAgent(BaseAgent):
 
         logger.info(f"[RCAAgent] Analyzing alert: {alert.alert_name} on {alert.target_service}")
 
-        affected_chain = self._trace_dependency_chain(alert.target_service)
-
-        evidence = self._collect_evidence(alert, affected_chain)
-
-        candidates = self._get_fault_candidates(alert.alert_name)
-
-        root_cause, confidence, actions = self._bayesian_inference(
-            candidates, evidence
-        )
+        alerts = state.alerts or [alert]
+        services = list(dict.fromkeys(a.target_service for a in alerts))
+        # 仅当所有告警服务都指向唯一的已告警下游时才允许针对该服务规划。
+        paths = [set(self._kg.reachable(s)) | {s} for s in services]
+        targets = set(services).intersection(*paths)
+        target = next(iter(targets)) if len(targets) == 1 else None
+        focus = next((a for a in alerts if a.target_service == target), alert)
+        evidence = [
+            {
+                "type": "metric_anomaly",
+                "source": a.source,
+                "service": a.target_service,
+                "name": a.metric_name,
+                "value": a.metric_value,
+                "votes": a.votes,
+                "first_seen": a.timestamp.isoformat(),
+                "trace_id": a.trace_id,
+                "count": a.occurrences,
+            }
+            for a in alerts
+        ]
+        node = self._kg.get_node(target) if target else None
+        for item in (node or {}).get("properties", {}).get("recent_changes", []):
+            evidence.append({"type": "recent_change", "source": "topology", "detail": str(item)})
+        # 现有故障模板只解释向上偏离，禁止将低负载误当作过载。
+        supported = target and focus.metadata.get("direction", "high") == "high"
+        candidates = self._get_fault_candidates(focus.alert_name) if supported else []
+        root_cause, confidence, actions = self._bayesian_inference(candidates, evidence)
 
         rca_event = RCAEvent(
             alert_event_id=alert.event_id,
             root_cause=root_cause,
             confidence=confidence,
-            affected_services=affected_chain,
+            affected_services=services,
+            target_service=target,
             evidence=evidence,
             suggested_actions=actions,
             correlation_id=state.incident_id,
@@ -186,66 +156,19 @@ class RCAAgent(BaseAgent):
         state.rca_event = rca_event
         await self.event_bus.publish("aiops.events", rca_event)
 
-        logger.info(
-            f"[RCAAgent] Root cause: {root_cause} (confidence: {confidence:.2f})"
-        )
+        logger.info(f"[RCAAgent] Root cause: {root_cause} (confidence: {confidence:.2f})")
         return state
 
-    def _trace_dependency_chain(
-        self, service: str, depth: int = 0, max_depth: int = 5
-    ) -> list[str]:
-        """沿知识图谱追踪依赖链路（BFS）
-
-        面试要点：反向 BFS 从告警服务出发，找到所有可能的上游依赖
-        """
-        if depth >= max_depth:
-            return []
-
-        chain = [service]
-        topology = MOCK_SERVICE_TOPOLOGY.get(service, {})
-        for dep in topology.get("depends_on", []):
-            chain.extend(self._trace_dependency_chain(dep, depth + 1, max_depth))
-        return chain
-
-    def _collect_evidence(
-        self, alert: AlertEvent, affected_chain: list[str]
-    ) -> list[dict[str, Any]]:
-        """多源证据收集"""
-        evidence = []
-
-        evidence.append({
-            "type": "metric_anomaly",
-            "source": "prometheus",
-            "detail": f"{alert.metric_name}={alert.metric_value} (threshold: {alert.threshold})",
-            "weight": 0.8,
-        })
-
-        for svc in affected_chain:
-            topo = MOCK_SERVICE_TOPOLOGY.get(svc, {})
-            for change in topo.get("recent_changes", []):
-                evidence.append({
-                    "type": "recent_change",
-                    "source": "cmdb",
-                    "detail": f"{svc}: {change}",
-                    "weight": 0.9,
-                })
-
-        if alert.severity in (Severity.CRITICAL, Severity.HIGH):
-            evidence.append({
-                "type": "severity_context",
-                "source": "alert",
-                "detail": f"High severity alert: {alert.severity.value}",
-                "weight": 0.5,
-            })
-
-        return evidence
-
-    def _get_fault_candidates(self, alert_name: str) -> list[dict[str, Any]]:
-        normalized = alert_name.replace("anomaly_", "")
-        for pattern_key, candidates in FAULT_PATTERNS.items():
-            if pattern_key in normalized or normalized in pattern_key:
-                return candidates
-        return FAULT_PATTERNS.get("high_cpu_usage", [])
+    def _get_fault_candidates(self, alert_name):
+        metric = alert_name.removeprefix("anomaly_")
+        aliases = {
+            "cpu_usage_percent": "high_cpu_usage",
+            "cpu_usage": "high_cpu_usage",
+            "memory_usage_percent": "high_memory_usage",
+            "memory_usage": "high_memory_usage",
+            "error_rate": "high_error_rate",
+        }
+        return FAULT_PATTERNS.get(aliases.get(metric, metric), [])
 
     def _bayesian_inference(
         self,

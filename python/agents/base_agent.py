@@ -8,11 +8,11 @@
 
 import logging
 from abc import ABC, abstractmethod
-from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
-from models.events import AgentType, BaseEvent, IncidentState
+from core.clock import utcnow
 from core.event_bus import EventBus
+from models.events import AgentType, IncidentState
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ class BaseAgent(ABC):
         self,
         agent_type: AgentType,
         event_bus: EventBus,
-        name: Optional[str] = None,
+        name: str | None = None,
     ):
         self.agent_type = agent_type
         self.name = name or agent_type.value
@@ -37,24 +37,24 @@ class BaseAgent(ABC):
 
     async def handle(self, state: IncidentState) -> IncidentState:
         """模板方法：统一的 Agent 执行流程"""
-        start_time = datetime.utcnow()
+        start_time = utcnow()
         logger.info(f"[{self.name}] Processing incident {state.incident_id}")
 
         try:
             state.current_agent = self.agent_type
-            state.updated_at = datetime.utcnow()
+            state.updated_at = utcnow()
 
             state = await self.process(state)
 
             self._metrics["processed_count"] += 1
-            elapsed = (datetime.utcnow() - start_time).total_seconds() * 1000
+            elapsed = (utcnow() - start_time).total_seconds() * 1000
             self._update_avg_latency(elapsed)
             logger.info(f"[{self.name}] Completed in {elapsed:.1f}ms")
 
         except Exception as e:
             self._metrics["error_count"] += 1
-            state.error_message = f"[{self.name}] Error: {str(e)}"
-            logger.error(f"[{self.name}] Failed: {e}", exc_info=True)
+            state.error_message = f"[{self.name}] Error: {e!s}"
+            logger.exception("[%s] Failed", self.name)
 
         return state
 
