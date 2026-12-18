@@ -18,19 +18,23 @@ py -3.12 run_three_agents.py --setup
 
 [启动脚本](../run_three_agents.py) 分别将 AIOps 核心依赖和仓库中的 HolmesGPT 源码安装到 `python/.venv`、`python/.venv-holmes`。两边依赖的 FastAPI 版本不同。安装时优先使用本机已有的 uv，否则使用 pip。首次安装需要访问 Python 包索引。已有同名环境时会更新相应依赖。Windows 若遇到上游依赖不支持本机平台，可在 WSL 下运行。
 
-重跑联调只需执行 `python run_three_agents.py`。[服务启动器](../python/integration/holmes_runtime.py) 会检查实际导入的包路径。[联调脚本](../python/integration/holmes_smoke.py) 在回环地址启动临时模型和 Prometheus 测试接口，不需要真实密钥。临时状态和数据库会在联调结束时清理。
+重跑联调只需执行 `python run_three_agents.py`。[服务启动器](../python/integration/holmes_runtime.py) 会检查实际导入的包路径。[联调脚本](../python/integration/holmes_smoke.py) 在回环地址启动临时模型、Prometheus 和 Loki 测试接口，另提供 CMDB 示例快照，不需要真实密钥。临时状态和数据库会在联调结束时清理。
 
 1. 在网关和订单服务注入同一 Trace 的三次异常。两次网关异常去重，窗口关闭后共同提交给 HolmesGPT。单独的 API 用例通过 FastAPI TestClient 投递订单指标，等待后台定时器关窗。
-2. 本地测试模型请求官方 `execute_prometheus_instant_query` 工具执行 `cpu_usage_percent{service="order-service"}`。本地 Prometheus 接口返回两个版本的样本。模型收到工具结果后才能返回带有调用 ID 和逐字引用的诊断。
+2. 模型通过 `fetch_skill` 按需读取 CPU 排障指南，随后通过三个 MCP 工具获取指标、日志和版本，并调用官方 `execute_prometheus_instant_query` 工具执行 `cpu_usage_percent{service="order-service"}`。本地 Prometheus 接口返回两个版本的样本。模型收到工具结果后才能返回带有调用 ID 和逐字引用的诊断。
 3. 独立验证批准后恢复、拒绝和验证失败后回滚。API 用例还会重新启动应用生命周期，用同一 SQLite 检查点审批，再次审批应返回 409。
 
-成功时出现 `HolmesGPT integration passed 4 PromQL queries`。这些用例验证调用链和处置分支。模型按脚本回答，不能由此估计根因定位准确率。
+成功时出现 `Skills and MCP verified` 和 `HolmesGPT integration passed 4 PromQL queries`。这些用例验证调用链和处置分支。模型按脚本回答，不能由此估计根因定位准确率。
+
+使用 `python run_three_agents.py --setup --eval` 可独立验证五个技能和证据不足的转人工路径。详见[评测指南](rca-evaluation.md)。
 
 ## 2. 连接实际模型与数据源
 
 ### 在本机同时运行三个 Agent
 
 先完成第 1 节的安装。在仓库根目录创建单独的 HolmesGPT 配置目录，将[样例](../python/integration/holmes-config.example.yaml)复制为其中的 `config.yaml`。修改副本中的模型标识和 `prometheus_url`，确认数据源只允许读取，且指标标签能对应项目拓扑中的服务名。将监控样本提交给 AIOps 不会向 Prometheus 写入数据。
+
+内置服务自动加载五个排障技能。要启用项目 MCP 工具，在运行 `--serve` 前按[只读数据源配置](rca-evaluation.md)设置 `OPS_PROMETHEUS_URL`、`OPS_LOKI_URL` 和 `OPS_CMDB_FILE` 中需要的变量。未配置的数据源不会注册对应 MCP 工具。
 
 以下示例使用 Bash。模型密钥和审批口令在本机输入。切勿提交到仓库。
 

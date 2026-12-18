@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 TOOL = "execute_prometheus_instant_query"
 QUERY = 'cpu_usage_percent{service="order-service"}'
@@ -30,9 +30,23 @@ class Fixtures(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path != "/api/v1/query?query=up":
-            return self.send_error(404)
-        self.respond({"status": "success", "data": {"resultType": "vector", "result": []}})
+        req = urlsplit(self.path)
+        query = parse_qs(req.query).get("query")
+        if req.path == "/api/v1/query" and query == ["up"]:
+            return self.respond({"status": "success", "data": {"resultType": "vector", "result": []}})
+        if req.path == "/api/v1/query" and query == [QUERY]:
+            self.server.mcp_reads.append("ops_metric")
+            return self.respond({"status": "success", "data": {"resultType": "vector", "result": SAMPLES}})
+        if req.path == "/loki/api/v1/query_range" and query == ['{service="order-service"}']:
+            self.server.mcp_reads.append("ops_logs")
+            streams = [
+                {
+                    "stream": {"service": "order-service"},
+                    "values": [[str(time.time_ns()), "order-service v3 retry loop at stable request rate"]],
+                }
+            ]
+            return self.respond({"status": "success", "data": {"resultType": "streams", "result": streams}})
+        return self.send_error(404)
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
@@ -51,40 +65,58 @@ class Fixtures(BaseHTTPRequestHandler):
         payload = json.loads(raw)
         tools = [t["function"]["name"] for t in payload.get("tools") or []]
         results = [m for m in payload["messages"] if m["role"] == "tool"]
+
+        def invoke(cid, name, args):
+            return {"id": cid, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+
         if not results:
-            if TOOL not in tools:
-                print("Missing fixture tool", tools, flush=True)
+            required = {"fetch_skill", "ops_metric", "ops_logs", "ops_cmdb", TOOL}
+            catalog = str(payload["messages"])
+            if (
+                not required.issubset(tools)
+                or "cpu-saturation" not in catalog
+                or "Compare CPU with the alert baseline" in catalog
+            ):
+                print("Unexpected tool or skill catalog", tools, "cpu-saturation" in catalog, flush=True)
                 return self.send_error(400)
-            message = {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": "call_release",
-                        "type": "function",
-                        "function": {
-                            "name": TOOL,
-                            "arguments": json.dumps(
-                                {
-                                    "query": QUERY,
-                                    "description": "Compare CPU by release",
-                                }
-                            ),
-                        },
-                    }
-                ],
-            }
+            calls = [invoke("call_guide", "fetch_skill", {"skill_id": "cpu-saturation"})]
+        elif len(results) == 1:
+            if "Compare CPU with the alert baseline" not in results[0]["content"]:
+                print("Missing skill body", str(results[0])[:350], flush=True)
+                return self.send_error(400)
+            svc = {"service": "order-service"}
+            calls = [
+                invoke("call_inventory", "ops_cmdb", svc),
+                invoke("call_logs", "ops_logs", svc),
+                invoke("call_metric", "ops_metric", {**svc, "metric": "cpu_usage_percent"}),
+                invoke("call_release", TOOL, {"query": QUERY, "description": "Compare CPU by release"}),
+            ]
+        else:
+            calls = []
+        if calls:
+            message = {"role": "assistant", "content": None, "tool_calls": calls}
             finish = "tool_calls"
         else:
-            if not all(q in results[-1]["content"] for q in QUOTES):
-                print("No release observations", str(results[-1])[:1200], flush=True)
-                return self.send_error(400)
+            seen = {r["tool_call_id"]: r["content"] for r in results}
+            expected = {
+                "call_inventory": "previous_release",
+                "call_metric": QUOTES[0],
+                "call_logs": "order-service v3 retry loop at stable request rate",
+                "call_release": QUOTES[1],
+            }
+            for key, phrase in expected.items():
+                if phrase not in seen.get(key, ""):
+                    print("Missing tool result", key, str(seen.get(key))[:450], flush=True)
+                    return self.send_error(400)
             answer = {
                 "status": "confirmed",
                 "target_service": "order-service",
                 "confidence": 0.93,
                 "root_cause": "订单服务 v3 发布后 CPU 升高，v2 对照实例保持正常",
-                "evidence": [{"tool_call_id": results[-1]["tool_call_id"], "quote": q} for q in QUOTES],
+                "evidence": [
+                    {"tool_call_id": key, "quote": expected[key]}
+                    for key in ("call_logs", "call_metric", "call_release")
+                ],
                 "action": "rollback",
             }
             message = {
@@ -92,6 +124,9 @@ class Fixtures(BaseHTTPRequestHandler):
                 "content": json.dumps(answer, ensure_ascii=False),
             }
             finish = "stop"
+        self.completion(payload, message, finish)
+
+    def completion(self, payload, message, finish):
         self.server.turns.append(finish)
         data = {
             "id": "chatcmpl-local",
@@ -117,15 +152,16 @@ class Fixtures(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def server(binary, script, work):
-    with ThreadingHTTPServer(("127.0.0.1", 0), Fixtures) as model:
+def server(binary, script, work, *, handler=Fixtures, live_model=None):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as model:
         model.turns = []
         model.queries = []
+        model.mcp_reads = []
         thread = threading.Thread(target=model.serve_forever, daemon=True)
         thread.start()
         config = {
             "model": "openai/gpt-4o",
-            "max_steps": 5,
+            "max_steps": 8,
             "api_base": f"http://127.0.0.1:{model.server_port}/v1",
             "toolsets": {
                 "prometheus/metrics": {
@@ -137,17 +173,38 @@ def server(binary, script, work):
                 }
             },
         }
+        if handler is not Fixtures:
+            # Evaluation cases use only the three MCP tools against synthetic observations.
+            config["toolsets"] = {}
+        if live_model:
+            config["model"] = live_model
+            del config["api_base"]
         (work / "config.yaml").write_text(json.dumps(config), encoding="utf-8")
         env = {
             k: v
             for k, v in os.environ.items()
             if k in ("PATH", "SYSTEMROOT", "SystemRoot", "TEMP", "TMP", "LANG")
         }
+        cmdb = work / "cmdb.json"
+        cmdb.write_text(
+            json.dumps(
+                {
+                    "order-service": {
+                        "release": "v3",
+                        "previous_release": "v2",
+                        "dependencies": ["payment-service"],
+                    }
+                }
+            )
+        )
         env.update(
+            OPS_PROMETHEUS_URL=f"http://127.0.0.1:{model.server_port}",
+            OPS_LOKI_URL=f"http://127.0.0.1:{model.server_port}",
+            OPS_CMDB_FILE=str(cmdb),
             HOME=str(work),
             USERPROFILE=str(work),
             HOLMES_CONFIGPATH_DIR=str(work),
-            OPENAI_API_KEY="local-test",
+            OPENAI_API_KEY=os.environ["OPENAI_API_KEY"] if live_model else "local-test",
             LITELLM_LOCAL_MODEL_COST_MAP="True",
             DO_NOT_TRACK="1",
             LOG_LEVEL="WARNING",
@@ -252,9 +309,15 @@ def main():
                 result = asyncio.run(run(db, choice, live=True, config=cfg))
                 assert result.status == expected, result.status
                 assert result.rca_event.metadata["status"] == "confirmed"
-                assert result.rca_event.evidence[-1]["tool"] == TOOL
+                assert {e.get("tool") for e in result.rca_event.evidence if e.get("tool")} == {
+                    "ops_logs",
+                    "ops_metric",
+                    TOOL,
+                }
             api_restart(cfg.model_copy(update={"state_db": str(work / "api.sqlite")}))
-            assert model.turns == ["tool_calls", "stop"] * 4, model.turns
+            assert model.turns == ["tool_calls", "tool_calls", "stop"] * 4, model.turns
+            assert sorted(model.mcp_reads) == sorted(["ops_metric", "ops_logs"] * 4)
+            print("Skills and MCP verified: fetch_skill, ops_metric, ops_logs, ops_cmdb")
             assert model.queries == [QUERY] * 4, model.queries
             print(
                 "HolmesGPT integration passed",

@@ -12,9 +12,19 @@ python run_three_agents.py --setup
 
 再次运行用 `python run_three_agents.py`。看到 `HolmesGPT source loaded from` 和仓库中的 `third_party/holmesgpt` 路径，说明进程加载了内置源码。最后一行 `HolmesGPT integration passed 4 PromQL queries` 表示四条路径都通过了验证。
 
-- **联调** 使用本地测试模型和模拟 Prometheus 接口。HolmesGPT 的工具调用循环、PromQL 工具、证据核验、LangGraph 审批和 SQLite 沙箱执行都会实际运行。
+- **联调** 使用脚本模型、模拟 Prometheus 和 Loki 接口及 CMDB 快照。HolmesGPT 实际加载技能、通过 MCP 取证并运行内置 PromQL 工具。随后验证证据核验、LangGraph 审批和 SQLite 沙箱执行。
 - **常驻 API** 按[配置指南](docs/holmesgpt.md)准备模型和只读数据源后，运行 `python run_three_agents.py --serve`。这会同时启动本地根因分析服务和 AIOps API。诊断失败或证据不足会转人工。
 - **执行范围** 为本地模拟资源。两个模式均不写入 Kubernetes。监控窗口和动态基线驻留内存，待审批计划持久化到 SQLite。
+
+## 单独评测根因分析
+
+在仓库根目录执行以下命令。首次安装后可省略 `--setup`。报告文件名每次需不同，省略 `--report` 时只输出终端结果。
+
+```bash
+python run_three_agents.py --setup --eval --report rca-local.json
+```
+
+六个合成场景覆盖 CPU 饱和、内存泄漏、连接池耗尽、Pod 重启、版本回归和证据不足。默认使用脚本模型验证技能选取、MCP 调用、处置分支和评分接口，无需密钥。真实模型评测需显式开启 `--live`，可能产生费用。见[数据源配置、指标口径和原生评测说明](docs/rca-evaluation.md)。
 
 ## 源码分工
 
@@ -22,7 +32,9 @@ python run_three_agents.py --setup
 | --- | --- |
 | 监控投票、告警指纹、时间窗口和调用链聚合 | [监控 Agent](python/agents/monitor_agent.py) |
 | 读取整组告警、拓扑 BFS 找出未告警的下游依赖、核验每条工具引用 | [诊断适配器](python/agents/rca_agent.py) 与 [HTTP 协议](python/core/holmes.py) |
-| 模型多轮选取工具及 Prometheus 查询 | [HolmesGPT 0.49.0 运行时](third_party/holmesgpt/) · [上游版本](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d) · [Apache-2.0](third_party/holmesgpt/LICENSE) |
+| ReAct 式多轮调查与内置 Prometheus 工具 | [HolmesGPT 0.49.0 运行时](third_party/holmesgpt/) · [上游版本](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d) · [Apache-2.0](third_party/holmesgpt/LICENSE) |
+| 只读 MCP 工具及五个排障技能 | [MCP Server](python/integration/ops_mcp.py) · [Skills](python/skills/) · [加载入口](python/integration/holmes_runtime.py) |
+| 诊断评测、LLM-as-a-Judge 与报告 | [项目场景及评测入口](python/evaluation/) · [HolmesGPT 原生评测框架和选取的样本](third_party/holmesgpt/tests/llm/) |
 | 根据核验结果制定 Playbook、评估风险、等待审批、执行与回滚 | [自愈 Agent](python/agents/heal_agent.py) 与 [沙箱](python/core/remediation.py) |
 
 ## 轻量离线回放

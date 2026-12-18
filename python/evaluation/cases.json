@@ -1,0 +1,79 @@
+[
+  {
+    "id": "cpu",
+    "metric": "cpu_usage_percent",
+    "value": 95,
+    "baseline": 40,
+    "log": "order-service v3 repeated retry loop at unchanged throughput, v2 CPU 40 percent",
+    "skill": "cpu-saturation",
+    "action": "rollback",
+    "expected_output": [
+      "订单服务新版本重复重试导致 CPU 异常",
+      "指出旧版本在相同吞吐量下正常"
+    ]
+  },
+  {
+    "id": "memory",
+    "metric": "memory_usage_percent",
+    "value": 96,
+    "baseline": 48,
+    "log": "order-service retained heap after GC rose from 48 to 72 to 96 percent under constant load, OOMKilled twice",
+    "skill": "memory-leak",
+    "action": "heap_dump",
+    "expected_output": [
+      "订单服务在负载稳定时 GC 后的内存占用持续增加",
+      "出现 OOM，疑似内存泄漏"
+    ]
+  },
+  {
+    "id": "pool",
+    "metric": "db_pool_usage_percent",
+    "value": 100,
+    "baseline": 35,
+    "log": "order-service client pool exhausted 100/100, waiting clients=20, acquire timeout, database reachable",
+    "skill": "connection-pool",
+    "action": "rate_limit",
+    "expected_output": [
+      "订单服务客户端数据库连接池耗尽",
+      "获取连接超时，不能据此认定数据库宕机"
+    ]
+  },
+  {
+    "id": "pod",
+    "metric": "pod_restarts",
+    "value": 12,
+    "baseline": 0,
+    "log": "order-service CrashLoopBackOff after config change, startup error: missing required CONFIG_REGION; previous config valid",
+    "skill": "pod-restarts",
+    "action": "rollback_config",
+    "expected_output": [
+      "订单服务配置变更后缺少 CONFIG_REGION",
+      "启动失败导致容器反复重启"
+    ]
+  },
+  {
+    "id": "release",
+    "metric": "error_rate",
+    "value": 0.42,
+    "baseline": 0.01,
+    "log": "order-service v3 schema mismatch at checkout after deployment, error rate 42 percent, v2 1 percent at matched load",
+    "skill": "release-regression",
+    "action": "rollback",
+    "expected_output": [
+      "订单服务 v3 出现 schema 不匹配",
+      "新版本错误率高于旧版本"
+    ]
+  },
+  {
+    "id": "inconclusive",
+    "metric": "cpu_usage_percent",
+    "value": 92,
+    "baseline": 41,
+    "log": "order-service CPU alert, no release comparison or traffic evidence available",
+    "skill": "cpu-saturation",
+    "action": "none",
+    "expected_output": [
+      "现有证据不足以确定原因，需人工排查"
+    ]
+  }
+]

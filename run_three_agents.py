@@ -40,6 +40,8 @@ def run_api(port):
         )
     holmes_env = {k: v for k, v in os.environ.items() if not k.startswith("AIOPS_")}
     holmes_env["HOLMES_CONFIGPATH_DIR"] = str(config)
+    if holmes_env.get("OPS_CMDB_FILE"):
+        holmes_env["OPS_CMDB_FILE"] = str(Path(holmes_env["OPS_CMDB_FILE"]).expanduser().resolve(strict=True))
     holmes_env.setdefault("LOG_LEVEL", "WARNING")
     with local_holmes(HOLMES, config, holmes_env) as (url, token, engine):
         # Keep model credentials in the HolmesGPT process. Override the external URL for this run only.
@@ -94,16 +96,43 @@ def main():
         action="store_true",
         help="Run the API with your configured model and tools instead of the local smoke test",
     )
+    p.add_argument(
+        "--eval", action="store_true", help="Run RCA evaluations on an isolated set of synthetic incidents"
+    )
+    p.add_argument(
+        "--live",
+        action="store_true",
+        help="With --eval only, call paid OpenAI models for diagnosis and judging",
+    )
+    p.add_argument("--report", type=Path, help="Save evaluation results as JSON")
     p.add_argument("--port", type=int, default=8000, help="AIOps API port in --serve mode")
     args = p.parse_args()
+    if (args.live or args.report) and not args.eval:
+        p.error("--live and --report require --eval")
+    if args.eval and args.serve:
+        p.error("Use --eval or --serve separately")
+    if args.live and not os.getenv("OPENAI_API_KEY", "").strip():
+        p.error("Live evaluation needs OPENAI_API_KEY. Omit --live to run with local fixtures.")
     if args.setup:
         install(AIOPS, "-r", "python/requirements-core.txt")
         install(HOLMES, "-e", "third_party/holmesgpt")
+        if args.eval:
+            install(HOLMES, "-r", "python/evaluation/requirements.txt")
     if not AIOPS.is_file() or not HOLMES.is_file():
         p.error("Run python run_three_agents.py --setup with Python 3.12 first")
+    if args.eval:
+        cmd = [str(AIOPS), "-m", "evaluation.run", "--python", str(HOLMES)]
+        if args.live:
+            cmd.append("--live")
+        if args.report:
+            cmd.extend(["--report", str(args.report.absolute())])
+        return subprocess.call(cmd, cwd=APP)
     if args.serve:
         return run_api(args.port)
-    print("本地联调模式，使用仓库内的 HolmesGPT 源码、测试模型、模拟 Prometheus 和 SQLite 沙箱。", flush=True)
+    print(
+        "本地联调模式，使用仓库内的 HolmesGPT 源码、测试模型、只读 MCP、模拟指标与日志、CMDB 快照和 SQLite 沙箱。",
+        flush=True,
+    )
     return subprocess.call([str(AIOPS), "integration/holmes_smoke.py"], cwd=APP)
 
 

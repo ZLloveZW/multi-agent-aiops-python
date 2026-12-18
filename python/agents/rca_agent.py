@@ -116,7 +116,7 @@ def verified_evidence(report, calls):
         if (
             not isinstance(name, str)
             or not name
-            or name.lower() in {"todowrite", "fetch_skill"}
+            or name.lower().split("__")[-1] in {"todowrite", "fetch_skill", "ops_cmdb"}
             or not isinstance(result, dict)
             or result.get("status") != "success"
             or result.get("error")

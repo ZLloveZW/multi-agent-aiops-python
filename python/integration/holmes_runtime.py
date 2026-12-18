@@ -15,6 +15,39 @@ from urllib.request import ProxyHandler, build_opener
 SOURCE = Path(__file__).resolve().parents[2] / "third_party" / "holmesgpt"
 
 
+def configure_investigation(config):
+    # The launcher owns paths and credentials. A model can only provide typed tool arguments.
+    skills = Path(__file__).resolve().parents[1] / "skills"
+    if str(skills) not in config.custom_skill_paths:
+        config.custom_skill_paths.append(str(skills))
+    env = {}
+    for kind in ("LOKI", "PROMETHEUS"):
+        url = os.getenv(f"OPS_{kind}_URL")
+        if url:
+            env[f"OPS_{kind}_URL"] = url
+            if token := os.getenv(f"OPS_{kind}_TOKEN"):
+                env[f"OPS_{kind}_TOKEN"] = token
+    if snapshot := os.getenv("OPS_CMDB_FILE"):
+        env["OPS_CMDB_FILE"] = str(Path(snapshot).expanduser().resolve(strict=True))
+    if not env:
+        return
+    servers = dict(config.mcp_servers or {})
+    if "aiops-observations" in servers:
+        raise ValueError("Duplicate aiops-observations MCP server")
+    servers["aiops-observations"] = {
+        "description": "Read-only, bounded service metrics, logs and deployment inventory",
+        "enabled": True,
+        "tags": ["core"],
+        "config": {
+            "mode": "stdio",
+            "command": sys.executable,
+            "args": ["-I", str(Path(__file__).with_name("ops_mcp.py").resolve())],
+            "env": env,
+        },
+    }
+    config.mcp_servers = servers
+
+
 def serve(port):
     # Keep the upstream module and its relative assets together, even if a wheel is installed.
     for name in ("server.py", "holmes/__init__.py", "holmes/core/tool_calling_llm.py"):
@@ -28,6 +61,7 @@ def serve(port):
     for module, expected in ((server, "server.py"), (holmes, "holmes/__init__.py")):
         if Path(module.__file__).resolve() != SOURCE / expected:
             raise RuntimeError(f"Unexpected module path for {module.__name__}")
+    configure_investigation(server.config)
     print(f"HolmesGPT source loaded from {SOURCE}", flush=True)
     uvicorn.run(server.app, host="127.0.0.1", port=port, log_level="warning")
 
@@ -49,24 +83,12 @@ def local_holmes(binary, work, env, *, script=None):
         port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
     token = secrets.token_hex(32)
-    args = [str(binary), "-I"]
-    if script is None:
-        args += [str(Path(__file__).resolve()), "--port", str(port)]
-    else:
-        # Explicit override for testing a separate upstream checkout.
-        args += [
-            "-m",
-            "uvicorn",
-            script.stem + ":app",
-            "--app-dir",
-            str(script.parent),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--log-level",
-            "warning",
-        ]
+    args = [str(binary), "-I", str(Path(__file__).resolve()), "--port", str(port)]
+    if script is not None:
+        # The compatibility path must register the same skills and MCP tools as the pinned source.
+        if script.name != "server.py":
+            raise ValueError("Expected a HolmesGPT checkout with server.py")
+        args.extend(["--source", str(script.resolve().parent)])
     proc = subprocess.Popen(
         args,
         cwd=work,
@@ -101,7 +123,9 @@ def local_holmes(binary, work, env, *, script=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=5050)
+    parser.add_argument("--source", type=Path, default=SOURCE)
     args = parser.parse_args()
+    SOURCE = args.source.resolve()
     if not os.environ.get("HOLMES_API_KEY", "").strip():
         parser.error("Set HOLMES_API_KEY before starting the standalone service")
     serve(args.port)
