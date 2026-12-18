@@ -9,6 +9,7 @@ from agents.base_agent import BaseAgent
 from config.settings import settings
 from core.holmes import HolmesClient, InvestigationError
 from core.knowledge_graph import create_demo_knowledge_graph
+from core.skill_learning import SKILLS, propose, stage
 from models.events import AgentType, IncidentState, RCAEvent
 
 LABELS = {
@@ -116,7 +117,7 @@ def verified_evidence(report, calls):
         if (
             not isinstance(name, str)
             or not name
-            or name.lower().split("__")[-1] in {"todowrite", "fetch_skill", "ops_cmdb"}
+            or name.lower().split("__")[-1] in {"todowrite", "fetch_skill", "ops_cmdb", "suggestskills"}
             or not isinstance(result, dict)
             or result.get("status") != "success"
             or result.get("error")
@@ -139,8 +140,9 @@ def verified_evidence(report, calls):
 
 
 class RCAAgent(BaseAgent):
-    def __init__(self, event_bus, knowledge_graph=None, config=settings, *, client=None):
+    def __init__(self, event_bus, knowledge_graph=None, config=settings, *, client=None, skill_root=SKILLS):
         super().__init__(AgentType.RCA, event_bus, "HolmesGPT")
+        self.skill_root = skill_root
         self.topology = knowledge_graph or create_demo_knowledge_graph()
         self.config = config
         self.client = client or HolmesClient(config)
@@ -190,6 +192,17 @@ class RCAAgent(BaseAgent):
             event.metadata["status"] = "confirmed"
         except InvestigationError as exc:
             event.metadata["reason"] = str(exc)
+        inbox = self.config.skill_review_dir
+        if event.metadata["status"] == "confirmed" and inbox is not None:
+            try:
+                check = propose(calls, hits, observations, report.target_service)
+                if check:
+                    key = await asyncio.to_thread(stage, check, self.skill_root, inbox)
+                    if key:
+                        event.metadata["skill_candidate"] = key
+            except (OSError, ValueError):
+                # Learning is optional. Never lose a verified diagnosis to a review queue failure.
+                event.metadata["skill_review"] = "unavailable"
         state.rca_event = event
         await self.event_bus.publish("aiops.events", event)
         return state

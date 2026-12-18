@@ -18,6 +18,8 @@ SOURCE = Path(__file__).resolve().parents[2] / "third_party" / "holmesgpt"
 def configure_investigation(config):
     # The launcher owns paths and credentials. A model can only provide typed tool arguments.
     skills = Path(__file__).resolve().parents[1] / "skills"
+    if root := os.getenv("OPS_SKILLS_DIR"):
+        skills = Path(root).resolve(strict=True)
     if str(skills) not in config.custom_skill_paths:
         config.custom_skill_paths.append(str(skills))
     env = {}

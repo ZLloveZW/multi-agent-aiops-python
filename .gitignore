@@ -33,3 +33,7 @@ __pycache__/
 /third_party/holmesgpt/tests/llm/fixtures/test_ask_holmes/83_secret_not_found/manifest.yaml
 /third_party/holmesgpt/tests/llm/fixtures/test_ask_holmes/86_configmap_like_but_secret/manifest.yaml
 /third_party/holmesgpt/tests/llm/fixtures/test_ask_holmes/92_cpu_graph_conversation/conversation_history.json
+
+# Local Skill review inbox and unapproved exports
+.skill-review/
+.skill-preview/

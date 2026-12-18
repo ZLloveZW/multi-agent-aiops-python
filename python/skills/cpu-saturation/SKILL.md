@@ -10,3 +10,7 @@ Compare CPU with the alert baseline and healthy peers before attributing load.
 4. Prefer scale_up for demonstrated demand growth. Use rollback only with a revision-specific regression and a previous version. Verify CPU, throughput and errors after any approved change.
 
 Use read-only tools. Cite exact tool results, never this guide or inventory metadata. If observations conflict or are insufficient, report inconclusive with action none. Do not execute changes. Respect the incident response schema.
+
+## Cross-check for high cpu_usage_percent
+
+Query ops_metric for cpu_throttled_percent on the same service. Compare throttled periods with CPU limits and throughput. High throttling can mask unmet demand even before the host is saturated. If unavailable, report the gap. A single observation cannot establish causality.

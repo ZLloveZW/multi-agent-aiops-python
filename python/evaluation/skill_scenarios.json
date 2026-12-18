@@ -1,0 +1,10 @@
+[
+  {"alert":"cpu_usage_percent",         "readings":[94,98],   "signal":"cpu_throttled_percent", "values":[41,27]},
+  {"alert":"memory_usage_percent",      "readings":[97,92],   "signal":"post_gc_heap_percent",   "values":[88,84]},
+  {"alert":"db_pool_usage_percent",     "readings":[100,99],  "signal":"db_pool_waiters",        "values":[31,18]},
+  {"alert":"pod_restarts",              "readings":[9,13],    "signal":"failed_probe_count",     "values":[17,24]},
+  {"alert":"error_rate",                "readings":[0.3,0.21],"signal":"http_429_percent",       "values":[24,17]},
+  {"alert":"queue_depth",               "readings":[310,460], "signal":"worker_busy_percent",    "values":[98,95]},
+  {"alert":"cache_miss_percent",        "readings":[80,73],   "signal":"backend_latency_ms",     "values":[950,870]},
+  {"alert":"thread_pool_usage_percent", "readings":[99,96],   "signal":"blocked_threads",        "values":[45,32]}
+]

@@ -8,6 +8,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents.heal_policy import REMEDIATION_PLAYBOOKS
+from core.skill_learning import REFLECTION, suggestion_tool
 
 
 class InvestigationError(Exception):
@@ -105,6 +106,9 @@ class HolmesClient:
             "stream": False,
             "enable_tool_approval": False,
         }
+        if cfg.skill_review_dir is not None:
+            payload["frontend_tools"] = [suggestion_tool()]
+            payload["additional_system_prompt"] += REFLECTION
         if cfg.holmes_model:
             payload["model"] = cfg.holmes_model
         try:

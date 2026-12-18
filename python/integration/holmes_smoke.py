@@ -152,7 +152,7 @@ class Fixtures(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def server(binary, script, work, *, handler=Fixtures, live_model=None):
+def server(binary, script, work, *, handler=Fixtures, live_model=None, skill_root=None):
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as model:
         model.turns = []
         model.queries = []
@@ -209,6 +209,8 @@ def server(binary, script, work, *, handler=Fixtures, live_model=None):
             DO_NOT_TRACK="1",
             LOG_LEVEL="WARNING",
         )
+        if skill_root is not None:
+            env["OPS_SKILLS_DIR"] = str(skill_root.resolve())
         from integration.holmes_runtime import local_holmes
 
         try:

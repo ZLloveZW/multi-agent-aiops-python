@@ -1,0 +1,99 @@
+{
+  "mode": "scripted_synthetic_mcp",
+  "baseline": 5,
+  "final": 8,
+  "created": 3,
+  "updated": 5,
+  "positive_replays": 8,
+  "negative_replays": 8,
+  "skills": [
+    {
+      "name": "cache-miss-percent",
+      "change": "created",
+      "trigger": "cache_miss_percent",
+      "check": "backend_latency_ms",
+      "before_sha256": null,
+      "after_sha256": "d3703dfc22d2d355547a17bf67c287362c992bc511a378dc2c8d751ffcdba6f1",
+      "fetched_on_demand": true,
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "connection-pool",
+      "change": "updated",
+      "trigger": "db_pool_usage_percent",
+      "check": "db_pool_waiters",
+      "before_sha256": "a2bee03339c9400180e3b1e1365b09ce300ebe9516137e04e19cd3c4567d9c51",
+      "after_sha256": "33ee85eb3d66dd2be7b84b3f43e9acad24c59a304edeca8b4f7515c8a72f6bfd",
+      "fetched_on_demand": true,
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "cpu-saturation",
+      "change": "updated",
+      "trigger": "cpu_usage_percent",
+      "check": "cpu_throttled_percent",
+      "before_sha256": "5223d358d21e66542d491374f029cad39080a146279e72bba8d04cf2d5aff723",
+      "after_sha256": "e5d6621b2c6f0fbaef460ddbec3cdf9a9d910c1958a3f2b12711d3618528e79f",
+      "fetched_on_demand": true,
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "memory-leak",
+      "change": "updated",
+      "trigger": "memory_usage_percent",
+      "check": "post_gc_heap_percent",
+      "before_sha256": "fc687544f8b4e86607ce12af2e9ea749f60e930989da998d597d49f6004a3234",
+      "after_sha256": "3c46d9505b0e9968f453a5d6b849dafec2918c2c911339e8f9a646a409a5f031",
+      "fetched_on_demand": true,
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "pod-restarts",
+      "change": "updated",
+      "trigger": "pod_restarts",
+      "check": "failed_probe_count",
+      "before_sha256": "2d24d229cb152c86ada2b4e6e358f35aa5303c6d5fffe4796f832fb98528fa68",
+      "after_sha256": "b1cc69d9851f04390ff73165670a86d435dc531d8ddac5f0d0f882368d6d2aca",
+      "fetched_on_demand": true,
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "queue-depth",
+      "change": "created",
+      "trigger": "queue_depth",
+      "check": "worker_busy_percent",
+      "before_sha256": null,
+      "after_sha256": "be24a549b1006bc91a9f1bc4c199bd5d3eeac351652eb8dc132e0240b762ce4d",
+      "fetched_on_demand": true,
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "release-regression",
+      "change": "updated",
+      "trigger": "error_rate",
+      "check": "http_429_percent",
+      "before_sha256": "b91e9f12f4de498cbf0583fda8268a623d65a522ca3f77bc32e17d60a7eb0f9b",
+      "after_sha256": "3a708fe3a81cf4c9068ac9064c3174c761e689f68aca450f450a529c5ec21101",
+      "fetched_on_demand": true,
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "thread-pool-usage-percent",
+      "change": "created",
+      "trigger": "thread_pool_usage_percent",
+      "check": "blocked_threads",
+      "before_sha256": null,
+      "after_sha256": "de9208ae28a0d0035fc0cb5ab0770bb05b440dc581a0df74ef78e4788b955191",
+      "fetched_on_demand": true,
+      "positive": "confirmed",
+      "negative": "manual_review"
+    }
+  ]
+}

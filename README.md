@@ -16,6 +16,16 @@ python run_three_agents.py --setup
 - **常驻 API** 按[配置指南](docs/holmesgpt.md)准备模型和只读数据源后，运行 `python run_three_agents.py --serve`。这会同时启动本地根因分析服务和 AIOps API。诊断失败或证据不足会转人工。
 - **执行范围** 为本地模拟资源。两个模式均不写入 Kubernetes。监控窗口和动态基线驻留内存，待审批计划持久化到 SQLite。
 
+## 排障技能的渐进式披露和自进化
+
+运行时先展示技能目录，命中后才读取正文。诊断 Agent 可从已核验的 MCP 调用中提取指标组合，提出新增或修订建议。独立回放和评审后再合入技能库。
+
+```bash
+python run_three_agents.py --setup --evolve-skills
+```
+
+从 5 个原始技能出发，8 组模拟故障新增 3 个技能、修订 5 个，最终得到 8 个自定义技能。脚本模型在另一服务上完成 8 次正例回放，另有 8 次缺少辅助证据的反例转人工。实验只验证调用流程。[查看复现步骤](docs/skill-evolution.md) · [逐条回放记录](python/evaluation/skill-replay.json)
+
 ## 单独评测根因分析
 
 在仓库根目录执行以下命令。首次安装后可省略 `--setup`。报告文件名每次需不同，省略 `--report` 时只输出终端结果。
@@ -39,7 +49,7 @@ python run_three_agents.py --setup --collect-evals
 | 监控投票、告警指纹、时间窗口和调用链聚合 | [监控 Agent](python/agents/monitor_agent.py) |
 | 读取整组告警、拓扑 BFS 找出未告警的下游依赖、核验每条工具引用 | [诊断适配器](python/agents/rca_agent.py) 与 [HTTP 协议](python/core/holmes.py) |
 | ReAct 式多轮调查与内置 Prometheus 工具 | [HolmesGPT 0.49.0 运行时](third_party/holmesgpt/) · [上游版本](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d) · [Apache-2.0](third_party/holmesgpt/LICENSE) |
-| 只读 MCP 工具及五个排障技能 | [MCP Server](python/integration/ops_mcp.py) · [Skills](python/skills/) · [加载入口](python/integration/holmes_runtime.py) |
+| 只读 MCP 工具及八个排障技能 | [MCP Server](python/integration/ops_mcp.py) · [Skills](python/skills/) · [加载入口](python/integration/holmes_runtime.py) |
 | 诊断评测、LLM-as-a-Judge 与报告 | [项目场景及评测入口](python/evaluation/) · [HolmesGPT 原生评测框架和完整用例库](third_party/holmesgpt/tests/llm/) |
 | 根据核验结果制定 Playbook、评估风险、等待审批、执行与回滚 | [自愈 Agent](python/agents/heal_agent.py) 与 [沙箱](python/core/remediation.py) |
 

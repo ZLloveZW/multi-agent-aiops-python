@@ -18,14 +18,19 @@
 | [连接池耗尽](../python/skills/connection-pool/SKILL.md) | 客户端等待连接，还是数据库不可用 |
 | [Pod 重启](../python/skills/pod-restarts/SKILL.md) | 区分发布替换、配置错误、探针和 OOM |
 | [版本回归](../python/skills/release-regression/SKILL.md) | 同负载下新旧版本表现是否有差异 |
+| [队列积压](../python/skills/queue-depth/SKILL.md) | 检查消费者忙碌程度和积压变化 |
+| [缓存未命中](../python/skills/cache-miss-percent/SKILL.md) | 比较回源延迟和后端错误 |
+| [线程池饱和](../python/skills/thread-pool-usage-percent/SKILL.md) | 检查线程阻塞和锁竞争 |
+
+新增 3 个技能，原有 5 个各补充一项交叉核验。[生成、修订与正反例回放](skill-evolution.md)使用独立的合成场景。
 
 ## 给常驻服务接入只读数据源
 
-按[启动指南](holmesgpt.md)准备模型及审批口令。在启动 `--serve` 的终端配置下列环境变量。内置服务自动加载五个技能，并按已配置的数据源注册 [stdio MCP Server](../python/integration/ops_mcp.py)。仅配置一个数据源时，只会启用对应的 MCP 工具。外部独立部署的 HolmesGPT 需自行注册技能和 MCP Server。
+按[启动指南](holmesgpt.md)准备模型及审批口令。在启动 `--serve` 的终端配置下列环境变量。内置服务注册八个自定义技能，并按已配置的数据源注册 [stdio MCP Server](../python/integration/ops_mcp.py)。仅配置一个数据源时，只会启用对应的 MCP 工具。外部独立部署的 HolmesGPT 需自行注册技能和 MCP Server。
 
 | 启动环境变量 | MCP 工具 | 数据约定 |
 | --- | --- | --- |
-| `OPS_PROMETHEUS_URL` | `ops_metric` | 请求 `/api/v1/query`，指标需有 `service` 标签。只接受代码中七个预定义指标名，按需配置 recording rules |
+| `OPS_PROMETHEUS_URL` | `ops_metric` | 请求 `/api/v1/query`，指标需有 `service` 标签。只接受代码中列出的指标名，按需配置 recording rules |
 | `OPS_LOKI_URL` | `ops_logs` | 请求 `/loki/api/v1/query_range`，按 `service` 标签查近 1–60 分钟，最多 20 条 |
 | `OPS_CMDB_FILE` | `ops_cmdb` | 读取运维方维护的 [JSON 导出文件](../python/integration/cmdb.example.json)，按服务名返回版本、环境和依赖。上限 1 MiB |
 

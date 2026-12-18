@@ -1,5 +1,7 @@
 """AIOps 多 Agent 系统全局配置"""
 
+from pathlib import Path
+
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings
 
@@ -32,6 +34,7 @@ class Settings(BaseSettings):
     # HolmesGPT 的 HTTP 服务地址，模型和数据源由该服务配置。
     holmes_url: AnyHttpUrl | None = None
     holmes_api_key: SecretStr | None = None
+    skill_review_dir: Path | None = None
     holmes_model: str | None = None
     holmes_timeout: float = Field(90, gt=0, le=600)
     holmes_min_confidence: float = Field(0.7, ge=0.3, le=1)

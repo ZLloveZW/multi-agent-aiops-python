@@ -109,13 +109,21 @@ def main():
         action="store_true",
         help="With --eval only, call paid OpenAI models for diagnosis and judging",
     )
+    p.add_argument("--evolve-skills", action="store_true", help="Generate and replay Skill changes locally")
+    p.add_argument("--export-skills", type=Path, help="Export a replayed catalog for review")
+    p.add_argument("--candidates", type=Path, help="Replay an existing review inbox against active Skills")
+    p.add_argument("--scenarios", type=Path, help="Use custom synthetic Skill replay scenarios")
     p.add_argument("--report", type=Path, help="Save evaluation results as JSON")
     p.add_argument("--port", type=int, default=8000, help="AIOps API port in --serve mode")
     args = p.parse_args()
-    if (args.live or args.report) and not args.eval:
-        p.error("--live and --report require --eval")
-    if sum((args.eval, args.serve, args.collect_evals)) > 1:
-        p.error("Use --eval, --collect-evals or --serve separately")
+    if args.live and not args.eval:
+        p.error("--live requires --eval")
+    if args.report and not (args.eval or args.evolve_skills):
+        p.error("--report requires --eval or --evolve-skills")
+    if (args.export_skills or args.candidates or args.scenarios) and not args.evolve_skills:
+        p.error("Skill options require --evolve-skills")
+    if sum((args.eval, args.serve, args.collect_evals, args.evolve_skills)) > 1:
+        p.error("Choose one run mode")
     if args.live and not os.getenv("OPENAI_API_KEY", "").strip():
         p.error("Live evaluation needs OPENAI_API_KEY. Omit --live to run with local fixtures.")
     if args.setup:
@@ -125,6 +133,12 @@ def main():
             install(HOLMES, "-r", "python/evaluation/requirements.txt")
     if not AIOPS.is_file() or not HOLMES.is_file():
         p.error("Run python run_three_agents.py --setup with Python 3.12 first")
+    if args.evolve_skills:
+        cmd = [str(AIOPS), "-m", "evaluation.skill_replay", "--python", str(HOLMES)]
+        for option in ("export_skills", "report", "candidates", "scenarios"):
+            if value := getattr(args, option):
+                cmd.extend(["--" + option.replace("_", "-"), str(value.absolute())])
+        return subprocess.call(cmd, cwd=APP)
     if args.collect_evals:
         from python.evaluation.native_suite import collect
 

@@ -26,7 +26,7 @@ py -3.12 run_three_agents.py --setup
 
 成功时出现 `Skills and MCP verified` 和 `HolmesGPT integration passed 4 PromQL queries`。这些用例验证调用链和处置分支。模型按脚本回答，不能由此估计根因定位准确率。
 
-使用 `python run_three_agents.py --setup --eval` 可独立验证五个技能和证据不足的转人工路径。详见[评测指南](rca-evaluation.md)。
+使用 `python run_three_agents.py --setup --eval` 可独立验证原有五个技能和证据不足的转人工路径。详见[评测指南](rca-evaluation.md)。
 
 ## 2. 连接实际模型与数据源
 
@@ -34,7 +34,7 @@ py -3.12 run_three_agents.py --setup
 
 先完成第 1 节的安装。在仓库根目录创建单独的 HolmesGPT 配置目录，将[样例](../python/integration/holmes-config.example.yaml)复制为其中的 `config.yaml`。修改副本中的模型标识和 `prometheus_url`，确认数据源只允许读取，且指标标签能对应项目拓扑中的服务名。将监控样本提交给 AIOps 不会向 Prometheus 写入数据。
 
-内置服务自动加载五个排障技能。要启用项目 MCP 工具，在运行 `--serve` 前按[只读数据源配置](rca-evaluation.md)设置 `OPS_PROMETHEUS_URL`、`OPS_LOKI_URL` 和 `OPS_CMDB_FILE` 中需要的变量。未配置的数据源不会注册对应 MCP 工具。
+内置服务注册八个排障技能，按需读取正文。[技能更新与回放](skill-evolution.md)可单独验证。要启用项目 MCP 工具，在运行 `--serve` 前按[只读数据源配置](rca-evaluation.md)设置 `OPS_PROMETHEUS_URL`、`OPS_LOKI_URL` 和 `OPS_CMDB_FILE` 中需要的变量。未配置的数据源不会注册对应 MCP 工具。
 
 以下示例使用 Bash。模型密钥和审批口令在本机输入。切勿提交到仓库。
 

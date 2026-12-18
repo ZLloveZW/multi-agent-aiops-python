@@ -18,6 +18,17 @@ METRICS = {
     "error_rate",
     "p99_latency_ms",
     "request_rate",
+    "queue_depth",
+    "cache_miss_percent",
+    "thread_pool_usage_percent",
+    "cpu_throttled_percent",
+    "post_gc_heap_percent",
+    "db_pool_waiters",
+    "failed_probe_count",
+    "http_429_percent",
+    "worker_busy_percent",
+    "backend_latency_ms",
+    "blocked_threads",
 }
 REDACT = re.compile(
     r"(?i)\b(?:bearer\s+|(?:authorization|password|secret|token|api[-_]?key|cookie)[\"']?\s*[:=]).*"
@@ -62,7 +73,10 @@ def observations(items):
 def ops_metric(service: str, metric: str) -> str:
     """Read current Prometheus measurements by service. Pass a metric name, never PromQL.
     Names: cpu_usage_percent, memory_usage_percent, db_pool_usage_percent, pod_restarts,
-    error_rate, p99_latency_ms, request_rate.
+    error_rate, p99_latency_ms, request_rate, queue_depth, cache_miss_percent,
+    thread_pool_usage_percent, cpu_throttled_percent, post_gc_heap_percent,
+    db_pool_waiters, failed_probe_count, http_429_percent, worker_busy_percent,
+    backend_latency_ms, blocked_threads.
     """
     validate(service)
     if metric not in METRICS:
