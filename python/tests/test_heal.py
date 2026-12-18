@@ -12,6 +12,7 @@ from core.event_bus import InMemoryEventBus
 from core.knowledge_graph import InMemoryKnowledgeGraph
 from core.orchestrator import Orchestrator
 from core.remediation import Sandbox
+from integration.replay import replay
 from models.events import EventType, IncidentState, RCAEvent
 
 
@@ -22,7 +23,7 @@ def config(tmp_path):
 
 @pytest.fixture
 def flow(config):
-    f = Orchestrator(InMemoryEventBus(), config=config)
+    f = Orchestrator(InMemoryEventBus(), config=config, holmes=replay(config))
     yield f
     f.close()
 
@@ -35,7 +36,15 @@ def case(action, service="order-service", confidence=0.95):
             root_cause="test",
             confidence=confidence,
             affected_services=[service],
-            evidence=[{"id": 1}],
+            metadata={"backend": "holmesgpt", "status": "confirmed"},
+            evidence=[
+                {
+                    "type": "holmes_tool",
+                    "tool": "read_snapshot",
+                    "tool_call_id": "case",
+                    "quote": service + " test measurement",
+                }
+            ],
             suggested_actions=[action],
         )
     )
@@ -172,7 +181,12 @@ async def test_rollback_breaker_and_recovery(config):
         flow.close()
 
 
-def test_api_authorization_and_restart(config, monkeypatch):
+@pytest.fixture
+def api_replay(monkeypatch):
+    monkeypatch.setattr("agents.rca_agent.HolmesClient", replay)
+
+
+def test_api_authorization_and_restart(config, monkeypatch, api_replay):
     monkeypatch.setattr(settings, "state_db", config.state_db)
     monkeypatch.setattr(settings, "approval_token", None)
     prefix = "/api/v1/incidents"
@@ -194,7 +208,7 @@ def test_api_authorization_and_restart(config, monkeypatch):
         assert client.get(prefix + "/" + s["incident_id"]).json()["heal"]["result"] == "verified"
 
 
-def test_live_api_timer_flushes_without_next_sample(config, monkeypatch):
+def test_live_api_timer_flushes_without_next_sample(config, monkeypatch, api_replay):
     import time
 
     monkeypatch.setattr(settings, "state_db", config.state_db)
@@ -277,3 +291,22 @@ async def test_probe_exception_rolls_back_and_persists_history(config):
         assert new.heal_event.risk_factors["history"] == 1
     finally:
         second.close()
+
+
+@pytest.mark.asyncio
+async def test_unverified_or_legacy_rca_cannot_execute(flow):
+    for key in ("metadata", "evidence"):
+        s = case("restart_pod")
+        getattr(s.rca_event, key).clear()
+        result = await flow.heal.process(s)
+        assert result.status == "manual_review" and result.heal_event is None
+    assert flow.heal.executor.db.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
+
+
+@pytest.mark.asyncio
+async def test_threshold_change_blocks_resume(flow):
+    pending = await flow.run()
+    flow.heal.config.holmes_min_confidence = 0.99
+    final = await flow.resume(pending.incident_id, **decision(pending))
+    assert final.status == "stale"
+    assert flow.heal.executor.db.execute("SELECT count(*) FROM attempts").fetchone() == (0,)

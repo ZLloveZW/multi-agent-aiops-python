@@ -132,6 +132,8 @@ async def root():
         "service": "Multi-Agent AIOps System",
         "version": app.version,
         "agents": ["monitor", "rca", "heal"],
+        "rca_backend": "holmesgpt",
+        "holmes_configured": bool(settings.holmes_url),
         "mode": "sandbox",
         "status": "running",
     }
@@ -155,7 +157,16 @@ async def trigger_incident(request: TriggerRequest):
 async def list_incidents():
     async with orchestrator.lock:
         saved = await asyncio.to_thread(orchestrator.heal.latest)
-        items = list(orchestrator.monitor.pending.values()) + saved
+        items = list(
+            {
+                s.incident_id: s
+                for s in [
+                    *orchestrator.monitor.pending.values(),
+                    *orchestrator.investigating.values(),
+                    *saved,
+                ]
+            }.values()
+        )
     return {"total": len(items), "incidents": [present(x) for x in items]}
 
 

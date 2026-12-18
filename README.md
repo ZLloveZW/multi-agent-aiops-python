@@ -1,12 +1,14 @@
 # AIOps · Python 三 Agent 实验项目
 
-监控告警、根因分析、故障自愈共用同一份服务拓扑。变更审批由自愈 Agent 内部的 LangGraph 节点处理。可以通过 FastAPI 审批，也可以离线回放一次完整的处置过程。
+监控 Agent 聚合告警，**HolmesGPT** 调用只读工具排查根因，故障自愈 Agent 用 LangGraph 处理风险评估、审批、执行和回滚。三个阶段共用同一份服务拓扑。
 
-**运行范围**　默认使用演示拓扑、内存事件总线和本地 SQLite 沙箱。修复只修改沙箱资源，不会执行 shell、写入 Kubernetes 或访问生产环境。RCA 保留规则推断。监控接口接收调用方提交的样本。
+**运行范围**　默认使用演示拓扑、内存事件总线和 SQLite 沙箱。API 只调用配置的 HolmesGPT 服务做诊断。未配置、调用失败或证据不足时进入 `manual_review`。自愈只修改本地模拟资源。
+
+[HolmesGPT 接入与联调](docs/holmesgpt.md) 提供两种验证方式。可以用官方服务和本地测试接口跑完整流程，也可以连接自己的模型与 Prometheus。
 
 ## 快速体验
 
-在 Python 3.12 虚拟环境中运行以下命令。核心路径不依赖模型密钥或外部服务。
+在 Python 3.12 虚拟环境中运行以下命令。默认 CLI 演示使用构造的 HTTP 响应，不需要密钥。它验证聚合和处置逻辑，跳过了实际的模型推理与外部工具查询。
 
 ```bash
 cd python
@@ -27,7 +29,7 @@ python -m pytest -q
 
 ## 本地 API 与人工审批
 
-在 `python/` 下启动一个 worker。审批口令通过环境变量设置。建议只绑定回环地址，保持 SQLite 路径固定，重启后才能读取同一个检查点。
+先按[接入指南](docs/holmesgpt.md)启动独立的 HolmesGPT 服务，并在 `python/.env` 配置 `AIOPS_HOLMES_URL` 和所需的 `AIOPS_HOLMES_API_KEY`。在 `python/` 下启动一个 worker。审批口令独立设置。建议只绑定回环地址，保持 SQLite 路径固定，重启后才能读取同一个检查点。
 
 **Windows PowerShell**
 
@@ -50,8 +52,8 @@ from getpass import getpass
 import httpx
 
 url = "http://127.0.0.1:8000/api/v1/incidents"
-case = httpx.post(url + "/trigger", json={}).raise_for_status().json()
-print(case["status"], case["heal"])
+case = httpx.post(url + "/trigger", json={}, timeout=110).raise_for_status().json()
+print(case["status"], case["rca"], case["heal"])
 if case["status"] == "pending_approval":
     answer = input("核对方案后，输入 yes 批准，其他输入拒绝 ").strip()
     response = httpx.post(
@@ -63,7 +65,7 @@ if case["status"] == "pending_approval":
     print(response.raise_for_status().json()["status"])
 ```
 
-- 空请求体 `{}` 直接创建一条演示告警。默认拓扑和全新数据库下应进入 L1。API 的沙箱资源会保留变更，再次触发会读取当前版本。若已没有更早的版本，预演会阻止执行。
+- 空请求体 `{}` 直接创建一条演示告警并调用配置的 HolmesGPT。真实数据源可能找不到对应异常，此时应转人工。仅通过证据、策略及预演检查的 L1 方案进入待审批。API 的沙箱资源会保留变更，再次触发会读取当前版本。若已没有更早的版本，预演会阻止执行。
 - `GET /api/v1/incidents/{incident_id}` 查看聚合证据、风险因子、审批结果和审计记录。重启后可用原事件 ID 与方案摘要继续审批。
 - 未配置口令时审批接口返回 503。无效口令返回 403。摘要不匹配或重复审批返回 409。口令代表一个共享值班角色，未实现多用户身份管理。
 - API 默认只做沙箱资源回读校验。`demo.py` 额外使用合成的 CPU 样本验证效果。两者都不能证明真实业务恢复。
@@ -77,7 +79,7 @@ import httpx
 from time import sleep
 
 url = "http://127.0.0.1:8000/api/v1/incidents"
-with httpx.Client(timeout=30) as client:
+with httpx.Client(timeout=110) as client:
     for service in ["api-gateway", "order-service"]:
         for i in range(20):
             client.post(url+"/trigger", json={
@@ -89,8 +91,12 @@ with httpx.Client(timeout=30) as client:
             "metric_value": 95, "trace_id": "checkout-42"
         }).raise_for_status().json()
         print(event["incident_id"], event["status"])
-    sleep(62)
-    print(client.get(url+"/"+event["incident_id"]).raise_for_status().json())
+    for _ in range(180):
+        case = client.get(url+"/"+event["incident_id"]).raise_for_status().json()
+        if case["status"] not in ("collecting", "investigating"):
+            break
+        sleep(1)
+    print(case["status"], case["rca"], case["heal"])
 ```
 
 监控端默认用首发后 60 秒收集告警。相同指纹在 300 秒内静默，重复运行时请使用新的 Trace ID。可以用 `AIOPS_AGGREGATION_SECONDS` 和 `AIOPS_DEDUP_SECONDS` 调整。单次检测可用 `POST /api/v1/anomaly/detect`，传入 `values` 和 `current_value`。
@@ -101,7 +107,8 @@ with httpx.Client(timeout=30) as client:
 | --- | --- |
 | 动态基线与投票 | [time_series.py](python/models/time_series.py) |
 | 告警指纹及窗口 | [monitor_agent.py](python/agents/monitor_agent.py) |
-| 拓扑与根因候选 | [knowledge_graph.py](python/core/knowledge_graph.py) 和 [rca_agent.py](python/agents/rca_agent.py) |
+| 拓扑、诊断范围与证据校验 | [knowledge_graph.py](python/core/knowledge_graph.py) 和 [rca_agent.py](python/agents/rca_agent.py) |
+| HolmesGPT HTTP 协议与联调 | [holmes.py](python/core/holmes.py) 和 [holmes_smoke.py](python/integration/holmes_smoke.py) |
 | Playbook 和风险策略 | [heal_policy.py](python/agents/heal_policy.py) |
 | 审批与断点恢复 | [heal_agent.py](python/agents/heal_agent.py) |
 | 执行、熔断与回滚 | [remediation.py](python/core/remediation.py) |

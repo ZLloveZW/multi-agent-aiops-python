@@ -1,7 +1,6 @@
 """AIOps 多 Agent 系统全局配置"""
 
-
-from pydantic import Field, SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -30,9 +29,24 @@ class Settings(BaseSettings):
     # Prometheus
     prometheus_url: str = "http://localhost:9090"
 
+    # HolmesGPT 的 HTTP 服务地址，模型和数据源由该服务配置。
+    holmes_url: AnyHttpUrl | None = None
+    holmes_api_key: SecretStr | None = None
+    holmes_model: str | None = None
+    holmes_timeout: float = Field(90, gt=0, le=600)
+    holmes_min_confidence: float = Field(0.7, ge=0.3, le=1)
+    holmes_concurrency: int = Field(3, ge=1, le=16)
+
+    @field_validator("holmes_url")
+    @classmethod
+    def validate_url(cls, url):
+        if url and (url.username or url.password or url.query or url.fragment):
+            raise ValueError("use a service base URL without credentials, query or fragment")
+        return url
+
     # Agent 配置
     monitor_check_interval: int = 30
-    rca_max_depth: int = 5
+    rca_max_depth: int = Field(5, ge=1, le=30)
     state_db: str = "aiops.sqlite"
     approval_token: SecretStr | None = None
     use_neo4j: bool = False

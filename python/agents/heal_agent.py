@@ -69,9 +69,7 @@ class HealAgent(BaseAgent):
         g.add_node("execute", self._execute)
         g.add_edge(START, "plan")
         g.add_conditional_edges("plan", lambda s: "approval" if s["case"]["status"] == "ready" else END)
-        g.add_conditional_edges(
-            "approval", lambda s: "execute" if s["case"]["status"] == "approved" else END
-        )
+        g.add_conditional_edges("approval", lambda s: "execute" if s["case"]["status"] == "approved" else END)
         g.add_edge("execute", END)
         self.graph = g.compile(checkpointer=SqliteSaver(self._db))
 
@@ -93,19 +91,30 @@ class HealAgent(BaseAgent):
         )
         return affected, radius, level, score, factors
 
+    def _verified_action(self, rca):
+        """Apply the same admission rule when planning and resuming a persisted plan."""
+        if (
+            not rca
+            or rca.metadata.get("backend") != "holmesgpt"
+            or rca.metadata.get("status") != "confirmed"
+            or not rca.target_service
+            or not self.config.holmes_min_confidence <= rca.confidence <= 1.0
+            or not any(
+                e.get("type") == "holmes_tool" and e.get("tool") and e.get("tool_call_id") and e.get("quote")
+                for e in rca.evidence
+            )
+        ):
+            return None
+        return select_action(rca.suggested_actions)
+
     def _plan(self, data):
         s = IncidentState.model_validate(data["case"])
         rca = s.rca_event
-        action = select_action(rca.suggested_actions) if rca else None
-        if (
-            not rca
-            or not rca.target_service
-            or not rca.evidence
-            or not (0.3 <= rca.confidence <= 1.0)
-            or not action
-        ):
+        action = self._verified_action(rca)
+        if not action:
             s.status = "manual_review"
-            s.record("manual_review", reason="missing evidence, target, confidence or supported action")
+            reason = rca.metadata.get("reason") if rca else None
+            s.record("manual_review", reason=reason or "unverified_diagnosis")
             return save(s)
         target = rca.target_service
         book = REMEDIATION_PLAYBOOKS[action]
@@ -151,9 +160,7 @@ class HealAgent(BaseAgent):
         h.dry_run_result = "sandbox_preview_passed"
         h.plan_digest = digest(s.incident_id, h)
         s.record("dry_run", preview=h.action_params, digest=h.plan_digest)
-        s.change_event = ChangeEvent(
-            heal_event_id=h.event_id, risk_score=score, correlation_id=s.incident_id
-        )
+        s.change_event = ChangeEvent(heal_event_id=h.event_id, risk_score=score, correlation_id=s.incident_id)
         if level == L1:
             s.record("approval_requested", digest=h.plan_digest)
         s.status = "ready"
@@ -183,6 +190,9 @@ class HealAgent(BaseAgent):
         impacted, radius, level, _, _ = self._risk(h.target_service, h.action_type)
         if (
             s.change_event.approval_status != "approved"
+            or self._verified_action(s.rca_event) != h.action_type
+            or s.rca_event.target_service != h.target_service
+            or s.rca_event.event_id != h.rca_event_id
             or level == L2
             or (h.heal_level == L0 and level != L0)
             or impacted != h.impacted_services

@@ -1,203 +1,195 @@
-"""基于聚合事件与拓扑快照推断根因。保留原有启发式故障模式。"""
+"""HolmesGPT performs RCA. This adapter scopes context and validates the evidence/action boundary."""
 
-import logging
-from typing import Any
+import asyncio
+import json
+import re
+from collections import Counter, deque
 
 from agents.base_agent import BaseAgent
-from core.event_bus import EventBus
+from config.settings import settings
+from core.holmes import HolmesClient, InvestigationError
 from core.knowledge_graph import create_demo_knowledge_graph
-from models.events import (
-    AgentType,
-    IncidentState,
-    RCAEvent,
-)
+from models.events import AgentType, IncidentState, RCAEvent
 
-logger = logging.getLogger(__name__)
-
-
-# 常见故障模式与根因的映射
-FAULT_PATTERNS = {
-    "high_cpu_usage": [
-        {
-            "root_cause": "上游服务请求量激增导致 CPU 过载",
-            "evidence_pattern": "request_rate_increase",
-            "base_probability": 0.35,
-            "suggested_actions": ["scale_up", "rate_limit"],
-        },
-        {
-            "root_cause": "内存泄漏导致 GC 频繁触发",
-            "evidence_pattern": "memory_leak",
-            "base_probability": 0.25,
-            "suggested_actions": ["restart_pod", "heap_dump"],
-        },
-        {
-            "root_cause": "近期代码部署引入性能退化",
-            "evidence_pattern": "recent_deploy",
-            "base_probability": 0.30,
-            "suggested_actions": ["rollback", "profiling"],
-        },
-        {
-            "root_cause": "下游服务响应慢导致线程池耗尽",
-            "evidence_pattern": "downstream_slow",
-            "base_probability": 0.10,
-            "suggested_actions": ["circuit_breaker", "timeout_adjust"],
-        },
-    ],
-    "high_memory_usage": [
-        {
-            "root_cause": "内存泄漏（未释放的对象引用）",
-            "evidence_pattern": "memory_leak",
-            "base_probability": 0.50,
-            "suggested_actions": ["restart_pod", "heap_dump"],
-        },
-        {
-            "root_cause": "缓存未设置过期策略",
-            "evidence_pattern": "cache_overflow",
-            "base_probability": 0.30,
-            "suggested_actions": ["clear_cache", "set_ttl"],
-        },
-    ],
-    "high_error_rate": [
-        {
-            "root_cause": "下游依赖服务不可用",
-            "evidence_pattern": "dependency_down",
-            "base_probability": 0.40,
-            "suggested_actions": ["check_dependency", "circuit_breaker"],
-        },
-        {
-            "root_cause": "近期配置变更导致异常",
-            "evidence_pattern": "recent_config_change",
-            "base_probability": 0.35,
-            "suggested_actions": ["rollback_config", "review_change"],
-        },
-    ],
+LABELS = {
+    "namespace",
+    "cluster",
+    "pod",
+    "container",
+    "instance",
+    "job",
+    "environment",
+    "env",
+    "region",
 }
 
 
-class BayesianReasoner:
-    """贝叶斯推理引擎
+def alert_record(alert):
+    return {
+        "type": "metric_anomaly",
+        "source": alert.source,
+        "service": alert.target_service,
+        "name": alert.metric_name or alert.alert_name,
+        "value": alert.metric_value,
+        "direction": alert.metadata.get("direction"),
+        "baseline": alert.metadata.get("expected"),
+        "votes": alert.votes,
+        "first_seen": alert.timestamp.isoformat(),
+        "trace_id": alert.trace_id,
+        "count": alert.occurrences,
+        "severity": alert.severity.value,
+        "labels": {k: v for k, v in alert.labels.items() if k in LABELS},
+    }
 
-    P(Cause|Evidence) = P(Evidence|Cause) * P(Cause) / P(Evidence)
 
-    面试要点：
-    - 先验概率 P(Cause) 来自历史故障统计
-    - 似然 P(Evidence|Cause) 来自当前证据的匹配度
-    - 后验概率就是最终的根因置信度
-    """
+def topology_context(topology, services, depth):
+    """Include silent dependencies. Rank by number of alerted services reaching each node."""
+    known = topology.services()
+    coverage = Counter()
+    distance = Counter()
+    for service in sorted(set(services) & known):
+        seen = {service}
+        queue = deque([(service, 0)])
+        while queue:
+            node, hops = queue.popleft()
+            coverage[node] += 1
+            distance[node] += hops
+            if hops < depth:
+                for dep in topology.get_dependencies(node):
+                    if dep in known and dep not in seen:
+                        seen.add(dep)
+                        queue.append((dep, hops + 1))
+    ranked = sorted(coverage, key=lambda s: (-coverage[s], distance[s], s))[:40]
+    return [
+        {
+            "service": s,
+            "coverage": coverage[s],
+            "dependencies": sorted(set(topology.get_dependencies(s)).intersection(ranked)),
+        }
+        for s in ranked
+    ]
 
-    @staticmethod
-    def compute_posterior(
-        prior: float,
-        likelihood: float,
-        evidence_probability: float = 0.5,
-    ) -> float:
-        if evidence_probability == 0:
-            return 0.0
-        posterior = (likelihood * prior) / evidence_probability
-        return min(posterior, 1.0)
+
+def tool_text(name, data):
+    """Match Holmes' compact UTF-8 JSON. PromQL input and tool descriptions are not observations."""
+    if name in {"execute_prometheus_instant_query", "execute_prometheus_range_query"}:
+        # /api/chat in 0.49 serializes MetricsBasedResponse as a JSON string.
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except (ValueError, RecursionError):
+                return ""
+        if not isinstance(data, dict) or data.get("status") != "success":
+            return ""
+        data = data.get("data")
+        if not isinstance(data, dict) or not data.get("result"):
+            return ""
+    if isinstance(data, str):
+        return data
+    if isinstance(data, (dict, list)):
+        try:
+            return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        except (ValueError, RecursionError):
+            return ""
+    return ""
+
+
+def verified_evidence(report, calls):
+    """Check tool IDs and literal quotes without retaining the raw transcript or tool parameters."""
+    if not isinstance(calls, list) or not calls or not report.evidence:
+        raise InvestigationError("missing_tool_evidence")
+    by_id = {}
+    for call in calls:
+        if not isinstance(call, dict) or not isinstance(call.get("tool_call_id"), str):
+            raise InvestigationError("invalid_tool_record")
+        key = call["tool_call_id"]
+        if key in by_id:
+            raise InvestigationError("ambiguous_tool_record")
+        by_id[key] = call
+    hits = []
+    pattern = r"(?<![\w.-])" + re.escape(report.target_service) + r"(?![\w.-])"
+    for ref in report.evidence:
+        call = by_id.get(ref.tool_call_id, {})
+        result = call.get("result")
+        name = call.get("tool_name")
+        quote = ref.quote.strip()
+        if (
+            not isinstance(name, str)
+            or not name
+            or name.lower() in {"todowrite", "fetch_skill"}
+            or not isinstance(result, dict)
+            or result.get("status") != "success"
+            or result.get("error")
+            or result.get("return_code") not in (None, 0)
+            or len(quote) < 8
+            or quote not in tool_text(name, result.get("data"))
+        ):
+            raise InvestigationError("unverified_tool_evidence")
+        hits.append(
+            {
+                "type": "holmes_tool",
+                "tool": name,
+                "tool_call_id": ref.tool_call_id,
+                "quote": quote,
+            }
+        )
+    if not any(re.search(pattern, h["quote"]) for h in hits):
+        raise InvestigationError("target_not_in_evidence")
+    return hits
 
 
 class RCAAgent(BaseAgent):
-    """根因分析 Agent"""
-
-    def __init__(self, event_bus: EventBus, knowledge_graph=None):
-        super().__init__(AgentType.RCA, event_bus, "RCAAgent")
-        self._kg = knowledge_graph or create_demo_knowledge_graph()
-        self._reasoner = BayesianReasoner()
+    def __init__(self, event_bus, knowledge_graph=None, config=settings, *, client=None):
+        super().__init__(AgentType.RCA, event_bus, "HolmesGPT")
+        self.topology = knowledge_graph or create_demo_knowledge_graph()
+        self.config = config
+        self.client = client or HolmesClient(config)
+        self.slots = asyncio.Semaphore(config.holmes_concurrency)
 
     async def process(self, state: IncidentState) -> IncidentState:
-        alert = state.alert_event
-        if not alert:
-            logger.warning("[RCAAgent] No alert event to analyze")
-            return state
-
-        logger.info(f"[RCAAgent] Analyzing alert: {alert.alert_name} on {alert.target_service}")
-
-        alerts = state.alerts or [alert]
+        first = state.alert_event
+        if first is None:
+            raise ValueError("RCA requires an alert")
+        alerts = state.alerts or [first]
         services = list(dict.fromkeys(a.target_service for a in alerts))
-        # 仅当所有告警服务都指向唯一的已告警下游时才允许针对该服务规划。
-        paths = [set(self._kg.reachable(s)) | {s} for s in services]
-        targets = set(services).intersection(*paths)
-        target = next(iter(targets)) if len(targets) == 1 else None
-        focus = next((a for a in alerts if a.target_service == target), alert)
-        evidence = [
-            {
-                "type": "metric_anomaly",
-                "source": a.source,
-                "service": a.target_service,
-                "name": a.metric_name,
-                "value": a.metric_value,
-                "votes": a.votes,
-                "first_seen": a.timestamp.isoformat(),
-                "trace_id": a.trace_id,
-                "count": a.occurrences,
-            }
-            for a in alerts
-        ]
-        node = self._kg.get_node(target) if target else None
-        for item in (node or {}).get("properties", {}).get("recent_changes", []):
-            evidence.append({"type": "recent_change", "source": "topology", "detail": str(item)})
-        # 现有故障模板只解释向上偏离，禁止将低负载误当作过载。
-        supported = target and focus.metadata.get("direction", "high") == "high"
-        candidates = self._get_fault_candidates(focus.alert_name) if supported else []
-        root_cause, confidence, actions = self._bayesian_inference(candidates, evidence)
-
-        rca_event = RCAEvent(
-            alert_event_id=alert.event_id,
-            root_cause=root_cause,
-            confidence=confidence,
-            affected_services=services,
-            target_service=target,
-            evidence=evidence,
-            suggested_actions=actions,
-            correlation_id=state.incident_id,
-        )
-
-        state.rca_event = rca_event
-        await self.event_bus.publish("aiops.events", rca_event)
-
-        logger.info(f"[RCAAgent] Root cause: {root_cause} (confidence: {confidence:.2f})")
-        return state
-
-    def _get_fault_candidates(self, alert_name):
-        metric = alert_name.removeprefix("anomaly_")
-        aliases = {
-            "cpu_usage_percent": "high_cpu_usage",
-            "cpu_usage": "high_cpu_usage",
-            "memory_usage_percent": "high_memory_usage",
-            "memory_usage": "high_memory_usage",
-            "error_rate": "high_error_rate",
+        observations = [alert_record(a) for a in alerts]
+        candidates = topology_context(self.topology, services, self.config.rca_max_depth)
+        context = {
+            "incident_id": state.incident_id,
+            "first_service": first.target_service,
+            "alerts": sorted(observations, key=lambda a: (a["first_seen"], a["service"], a["name"])),
+            "candidates": candidates,
         }
-        return FAULT_PATTERNS.get(aliases.get(metric, metric), [])
-
-    def _bayesian_inference(
-        self,
-        candidates: list[dict[str, Any]],
-        evidence: list[dict[str, Any]],
-    ) -> tuple[str, float, list[str]]:
-        """贝叶斯推理选出最可能的根因"""
-        has_recent_change = any(e["type"] == "recent_change" for e in evidence)
-
-        best_cause = "Unknown"
-        best_confidence = 0.0
-        best_actions = []
-
-        for candidate in candidates:
-            prior = candidate["base_probability"]
-
-            likelihood = 0.5
-            if candidate["evidence_pattern"] == "recent_deploy" and has_recent_change:
-                likelihood = 0.9
-            elif candidate["evidence_pattern"] == "recent_config_change" and has_recent_change:
-                likelihood = 0.85
-            elif candidate["evidence_pattern"] in ("memory_leak", "request_rate_increase"):
-                likelihood = 0.6
-
-            posterior = self._reasoner.compute_posterior(prior, likelihood)
-
-            if posterior > best_confidence:
-                best_confidence = posterior
-                best_cause = candidate["root_cause"]
-                best_actions = candidate["suggested_actions"]
-
-        return best_cause, round(best_confidence, 3), best_actions
+        event = RCAEvent(
+            alert_event_id=first.event_id,
+            correlation_id=state.incident_id,
+            root_cause="HolmesGPT 未确认根因，需人工排查",
+            confidence=0,
+            affected_services=services,
+            evidence=observations,
+            suggested_actions=[],
+            metadata={"backend": "holmesgpt", "status": "manual_review"},
+        )
+        try:
+            async with self.slots:
+                report, calls = await self.client.investigate(context)
+            if report.status != "confirmed":
+                raise InvestigationError("inconclusive")
+            if report.target_service not in {x["service"] for x in candidates}:
+                raise InvestigationError("out_of_scope_target")
+            hits = verified_evidence(report, calls)
+            event.evidence.extend(hits)
+            event.target_service = report.target_service
+            event.root_cause = report.root_cause
+            event.confidence = report.confidence
+            if report.confidence < self.config.holmes_min_confidence:
+                raise InvestigationError("low_confidence")
+            if report.action == "none":
+                raise InvestigationError("no_playbook")
+            event.suggested_actions = [report.action]
+            event.metadata["status"] = "confirmed"
+        except InvestigationError as exc:
+            event.metadata["reason"] = str(exc)
+        state.rca_event = event
+        await self.event_bus.publish("aiops.events", event)
+        return state

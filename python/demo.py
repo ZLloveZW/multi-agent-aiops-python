@@ -14,9 +14,17 @@ from core.remediation import Sandbox
 from models.time_series import EnsembleDetector
 
 
-async def run(path, choice):
-    cfg = Settings(state_db=str(path), aggregation_seconds=60, blast_radius_max_percent=0.2)
-    flow = Orchestrator(InMemoryEventBus(), config=cfg)
+async def run(path, choice, *, live=False, config=None):
+    cfg = config or Settings(state_db=str(path), aggregation_seconds=60, blast_radius_max_percent=0.2)
+    holmes = None
+    if not live:
+        from integration.replay import replay
+
+        print("离线模式，使用构造的 HolmesGPT 响应，不调用模型")
+        holmes = replay(cfg)
+    else:
+        print("HTTP 模式，直接请求 HolmesGPT")
+    flow = Orchestrator(InMemoryEventBus(), config=cfg, holmes=holmes)
     metric = "cpu_usage_percent"
     start = utcnow()
     flow.monitor.clock = lambda: start
@@ -44,7 +52,12 @@ async def run(path, choice):
         (pending,) = await flow.flush()
         print("首发服务", pending.alert_event.target_service)
         print("告警及票数", [(a.target_service, a.occurrences, a.votes) for a in pending.alerts])
+        if not pending.rca_event:
+            raise RuntimeError("调查执行失败")
         print("诊断", pending.rca_event.root_cause)
+        if pending.status != "pending_approval":
+            print("未进入 L1 审批", pending.status, pending.rca_event.metadata)
+            return pending
         h = pending.heal_event
         print("预演", h.action_type, h.action_params)
         print("影响范围", h.impacted_services, round(h.blast_radius, 3))
@@ -80,5 +93,7 @@ async def run(path, choice):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("choice", choices=["approve", "reject", "rollback"])
+    parser.add_argument("--live", action="store_true", help="使用 AIOPS_HOLMES_URL 请求真实 HolmesGPT 服务")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as path:
-        asyncio.run(run(Path(path) / "demo.sqlite", parser.parse_args().choice))
+        asyncio.run(run(Path(path) / "demo.sqlite", args.choice, live=args.live))

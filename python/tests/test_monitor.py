@@ -1,18 +1,23 @@
 import asyncio
+import json
 from datetime import datetime, timedelta
 
+import httpx
 import pytest
 
 from agents.monitor_agent import series_key
 from config.settings import Settings
 from core.event_bus import InMemoryEventBus
+from core.holmes import HolmesClient
 from core.orchestrator import Orchestrator
+from integration.replay import replay
 from models.time_series import EnsembleDetector
 
 
 @pytest.fixture
 def flow(tmp_path):
-    app = Orchestrator(InMemoryEventBus(), config=Settings(state_db=str(tmp_path / "events.sqlite")))
+    cfg = Settings(state_db=str(tmp_path / "events.sqlite"), holmes_url=None)
+    app = Orchestrator(InMemoryEventBus(), config=cfg)
     app.monitor.clock = lambda: datetime(2026, 1, 2, 11)
     yield app
     app.close()
@@ -53,6 +58,7 @@ def test_flat_baseline_uses_two_votes_without_current_sample():
 
 @pytest.mark.asyncio
 async def test_window_to_rca_and_heal(flow):
+    flow.rca.client = replay(flow.heal.config)
     for svc in ["api-gateway", "order-service"]:
         await warm(flow, svc)
     a = await sample(flow, "api-gateway", 90, "trace", {"span_id": "1"})
@@ -104,12 +110,22 @@ async def test_service_pod_trace_and_namespace_isolation(flow):
 
 @pytest.mark.asyncio
 async def test_topology_fallback_does_not_join_siblings(flow):
-    for svc in ("order-service", "payment-service", "inventory-service", "notification-service"):
+    for svc in (
+        "order-service",
+        "payment-service",
+        "inventory-service",
+        "notification-service",
+    ):
         await warm(flow, svc)
     parent, child, sibling, unrelated = await asyncio.gather(
         *[
             sample(flow, s, 95)
-            for s in ("order-service", "payment-service", "inventory-service", "notification-service")
+            for s in (
+                "order-service",
+                "payment-service",
+                "inventory-service",
+                "notification-service",
+            )
         ]
     )
     assert parent.incident_id == child.incident_id
@@ -128,19 +144,33 @@ async def test_boundary_starts_fresh_group(flow):
 
 
 @pytest.mark.asyncio
-async def test_unknown_metric_cannot_trigger_default_restart(flow):
-    for value in [5] * 20 + [100]:
-        await sample(flow, "order-service", value, metric="unknown")
+@pytest.mark.parametrize(
+    "metric,value,direction",
+    [("unknown", 100, "high"), ("cpu_usage_percent", 1, "low")],
+)
+async def test_no_default_action_without_diagnosis(flow, metric, value, direction):
+    requests = []
+
+    def inconclusive(request):
+        requests.append(json.loads(json.loads(request.content)["ask"]))
+        report = {
+            "status": "inconclusive",
+            "root_cause": "证据不足",
+            "target_service": "",
+            "confidence": 0,
+            "action": "none",
+            "evidence": [],
+        }
+        return httpx.Response(200, json={"analysis": json.dumps(report), "tool_calls": []})
+
+    cfg = Settings(holmes_url="https://holmes.invalid")
+    flow.rca.client = HolmesClient(cfg, transport=httpx.MockTransport(inconclusive))
+    for x in [40] * 20 + [value]:
+        await sample(flow, "order-service", x, metric=metric)
     advance(flow, 61)
     (case,) = await flow.flush()
+    (request,) = requests
+    (alert,) = request["alerts"]
+    assert alert["name"] == metric and alert["direction"] == direction
     assert case.status == "manual_review" and case.heal_event is None
-
-
-@pytest.mark.asyncio
-async def test_low_cpu_is_not_overload(flow):
-    await warm(flow, "order-service")
-    group = await sample(flow, "order-service", 1)
-    assert group.alert_event.metadata["direction"] == "low"
-    advance(flow, 61)
-    (state,) = await flow.flush()
-    assert state.status == "manual_review" and state.heal_event is None
+    assert case.rca_event.metadata["reason"] == "inconclusive"

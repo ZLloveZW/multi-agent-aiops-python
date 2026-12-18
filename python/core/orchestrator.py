@@ -11,11 +11,12 @@ from models.events import IncidentState
 
 
 class Orchestrator:
-    def __init__(self, event_bus, topology=None, config=settings, *, executor=None):
+    def __init__(self, event_bus, topology=None, config=settings, *, executor=None, holmes=None):
         self.event_bus = event_bus
         self.topology = topology or create_demo_knowledge_graph()
         self.monitor = MonitorAgent(event_bus, self.topology, config)
-        self.rca = RCAAgent(event_bus, self.topology)
+        self.rca = RCAAgent(event_bus, self.topology, config, client=holmes)
+        self.investigating: dict[str, IncidentState] = {}
         self.heal = HealAgent(event_bus, self.topology, config, executor=executor)
         self.lock = asyncio.Lock()
 
@@ -32,37 +33,60 @@ class Orchestrator:
         if state.error_message:
             state.status = "failed"
             return state
-        state.record("rca", target=state.rca_event.target_service, confidence=state.rca_event.confidence)
+        event = state.rca_event
+        state.record("rca", target=event.target_service, confidence=event.confidence, **event.metadata)
         state = await self.heal.handle(state)
         if state.error_message:
             state.status = "failed"
         return state
 
-    async def _flush(self):
-        return [await self._investigate(state) for state in self.monitor.pop_ready()]
+    def _take_ready(self):
+        ready = self.monitor.pop_ready()
+        for case in ready:
+            case.status = "investigating"
+            self.investigating[case.incident_id] = case
+        return ready
+
+    async def _finish(self, case):
+        try:
+            return await self._investigate(case)
+        finally:
+            self.investigating.pop(case.incident_id, None)
 
     async def flush(self):
         async with self.lock:
-            return await self._flush()
+            ready = self._take_ready()
+        # 不让外部调查占用监控窗口的锁。
+        return await asyncio.gather(*(self._finish(case) for case in ready))
 
     async def run(self, initial_state=None, metadata=None):
         async with self.lock:
-            await self._flush()
+            ready = self._take_ready()
             state = initial_state or IncidentState()
             state.metadata.update(metadata or {})
             state = await self.monitor.handle(state)
             if state.error_message:
                 state.status = "failed"
-            if state.status == "investigating":
-                return await self._investigate(state)
-            return state
+            immediate = state.status == "investigating"
+            if immediate:
+                self.investigating[state.incident_id] = state
+                ready.append(state)
+        if ready:
+            results = await asyncio.gather(*(self._finish(case) for case in ready))
+            if immediate:
+                return results[-1]
+        return state
 
     async def resume(self, incident, **decision):
         async with self.lock:
             return await self.heal.resume(incident, **decision)
 
     def get_checkpoint(self, incident_id):
-        return self.monitor.pending.get(incident_id) or self.heal.get(incident_id)
+        return (
+            self.monitor.pending.get(incident_id)
+            or self.investigating.get(incident_id)
+            or self.heal.get(incident_id)
+        )
 
     def get_workflow_status(self):
         return [a.get_metrics() for a in (self.monitor, self.rca, self.heal)]
