@@ -70,16 +70,45 @@ python run_three_agents.py --eval --live --report rca-live.json
 
 报告仅保存汇总、工具名、技能 ID、状态和处置结果，不保存原始日志、参数和对话。
 
-## HolmesGPT 原生评测
+## 项目评测用例库
 
-[上游评测目录](../third_party/holmesgpt/tests/llm/)保留 0.49.0 的评测代码、评分器、报告工具和选取的样本，包括 8 个排障场景、6 个上下文压缩场景和 6 个检查场景。[完整上游数据集](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d/tests/llm/fixtures)可按需另行获取。项目的六个合成场景独立维护。
+项目集成了 [HolmesGPT 0.49.0 原生套件](../third_party/holmesgpt/tests/llm/)中的全部 307 个 `test_case.yaml`，沿用上游评分器及资源配置。项目自建的 [6 个合成场景](../python/evaluation/cases.json)走三 Agent 系统中的 RCA 适配器，单独统计。原生套件直接测 HolmesGPT，无法单独验证本项目新增的拓扑排序或处置策略。
 
-仓库根目录执行 `pytest` 默认只运行项目测试。以下命令在完成 `--setup --eval` 后列出上游用例，随后只执行无需集群的文本恢复测试。
+| 类别 | 用例定义数 | 本地默认配置下 pytest 收集数 |
+| --- | ---: | ---: |
+| [问题调查与问答](../third_party/holmesgpt/tests/llm/fixtures/test_ask_holmes/) | 294 | 317 |
+| [上下文压缩](../third_party/holmesgpt/tests/llm/fixtures/compaction/) | 7 | 7 |
+| [健康检查](../third_party/holmesgpt/tests/llm/fixtures/test_holmes_checks/) | 6 | 6 |
+| 模型配置、前端工具文本恢复等 Python 测试 | — | 16 |
+| **合计** | **307** | **346** |
+
+一次用例定义可展开为多个参数组合。收集数表示 pytest 识别出的测试项，执行时仍可能因服务、模型或权限不可用而跳过。收集过程不计算通过率。
+
+### 准备用例并验证测试发现
+
+在项目根目录使用 Python 3.12 运行。已安装原生评测依赖时可省略 `--setup`。Windows 建议使用 WSL 或启用 Git 符号链接，以便共用工具配置。
+
+```bash
+python run_three_agents.py --setup --collect-evals
+```
+
+[准备程序](../python/evaluation/native_suite.py)按[校验清单](../python/evaluation/native-assets.json)从固定的[上游提交](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d/tests/llm/fixtures)获取 24 个仅在本地使用的附件，包括会话记录、测试凭据示例图及部分服务模拟配置。首次需要访问 raw.githubusercontent.com。每个文件通过 SHA-256 校验后才写入，已有文件若不匹配会停止，不会覆盖本地修改。这些附件已在根目录的 `.gitignore` 中列出，不要提交到版本库。其余 861 个文件及符号链接直接随仓库提供。
+
+完成准备后，命令仅执行 `pytest --collect-only`，不调用付费模型、不创建集群资源。仓库根目录的 `pytest` 仍只运行本项目测试。可在 Linux 或 macOS 下单独运行上游离线文本恢复测试。
 
 ```bash
 cd third_party/holmesgpt
-../../python/.venv-holmes/bin/python -m pytest -o addopts= --collect-only -q tests/llm
 ../../python/.venv-holmes/bin/python -m pytest -o addopts= -q tests/llm/test_frontend_tool_turn_content.py
 ```
 
-不要在生产集群上下文中直接运行整个上游套件。部分用例会执行 Kubernetes 创建、端口转发、清理命令或访问模型服务。若要运行这些用例，请先检查相应的 `test_case.yaml`，使用专用临时集群并确认模型费用。
+运行涉及集群的用例前，请检查对应的 `test_case.yaml`、工具权限和费用。部分用例会创建和删除 Kubernetes 命名空间、修改工作负载或访问外部服务。请使用隔离的临时测试环境，避免在生产集群上下文中直接执行整个套件。
+
+## DeepSeek V4 Pro 公开评测参考
+
+[2026 年 11 月 4 日上游报告](https://holmesgpt.dev/dev/development/evaluations/history/results_20261104_150441/)记录了 22 项快速测试，每项运行一轮。模型 `deepseek-v4-pro` 通过 19 项、失败 3 项、跳过或错误 0 项。[参考数据与用例 ID](../python/evaluation/deepseek-reference.json)单独维护，不会写入项目运行结果。
+
+| 公开测试通过率 | 平均测试耗时 | P95 耗时 | 平均每项成本 |
+| ---: | ---: | ---: | ---: |
+| 86%（19/22） | 55.6 秒 | 116.4 秒 | 0.04 美元 |
+
+22 项中包括日志分析、资源计数和技能建议等任务。以上数字仅描述该次公开快速评测，不能推导出 307 个场景的整体表现、本项目的根因定位准确率或知识图谱带来的提升。

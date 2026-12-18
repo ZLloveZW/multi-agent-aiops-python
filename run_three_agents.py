@@ -97,6 +97,11 @@ def main():
         help="Run the API with your configured model and tools instead of the local smoke test",
     )
     p.add_argument(
+        "--collect-evals",
+        action="store_true",
+        help="Prepare pinned upstream fixtures locally and list native pytest cases without running them",
+    )
+    p.add_argument(
         "--eval", action="store_true", help="Run RCA evaluations on an isolated set of synthetic incidents"
     )
     p.add_argument(
@@ -109,17 +114,21 @@ def main():
     args = p.parse_args()
     if (args.live or args.report) and not args.eval:
         p.error("--live and --report require --eval")
-    if args.eval and args.serve:
-        p.error("Use --eval or --serve separately")
+    if sum((args.eval, args.serve, args.collect_evals)) > 1:
+        p.error("Use --eval, --collect-evals or --serve separately")
     if args.live and not os.getenv("OPENAI_API_KEY", "").strip():
         p.error("Live evaluation needs OPENAI_API_KEY. Omit --live to run with local fixtures.")
     if args.setup:
         install(AIOPS, "-r", "python/requirements-core.txt")
         install(HOLMES, "-e", "third_party/holmesgpt")
-        if args.eval:
+        if args.eval or args.collect_evals:
             install(HOLMES, "-r", "python/evaluation/requirements.txt")
     if not AIOPS.is_file() or not HOLMES.is_file():
         p.error("Run python run_three_agents.py --setup with Python 3.12 first")
+    if args.collect_evals:
+        from python.evaluation.native_suite import collect
+
+        return collect(HOLMES)
     if args.eval:
         cmd = [str(AIOPS), "-m", "evaluation.run", "--python", str(HOLMES)]
         if args.live:

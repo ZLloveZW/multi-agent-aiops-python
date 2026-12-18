@@ -26,6 +26,12 @@ python run_three_agents.py --setup --eval --report rca-local.json
 
 六个合成场景覆盖 CPU 饱和、内存泄漏、连接池耗尽、Pod 重启、版本回归和证据不足。默认使用脚本模型验证技能选取、MCP 调用、处置分支和评分接口，无需密钥。真实模型评测需显式开启 `--live`，可能产生费用。见[数据源配置、指标口径和原生评测说明](docs/rca-evaluation.md)。
 
+另有 [307 个上游运维评测用例](third_party/holmesgpt/tests/llm/fixtures/)，覆盖 294 个调查与问答场景、7 个上下文压缩场景和 6 个健康检查场景。以下命令准备经校验的本地附件，并列出可发现的测试项，不会执行故障注入或调用付费模型。详见[用例清单与 DeepSeek 公开基线](docs/rca-evaluation.md)。
+
+```bash
+python run_three_agents.py --setup --collect-evals
+```
+
 ## 源码分工
 
 | 工作 | 代码位置 |
@@ -34,7 +40,7 @@ python run_three_agents.py --setup --eval --report rca-local.json
 | 读取整组告警、拓扑 BFS 找出未告警的下游依赖、核验每条工具引用 | [诊断适配器](python/agents/rca_agent.py) 与 [HTTP 协议](python/core/holmes.py) |
 | ReAct 式多轮调查与内置 Prometheus 工具 | [HolmesGPT 0.49.0 运行时](third_party/holmesgpt/) · [上游版本](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d) · [Apache-2.0](third_party/holmesgpt/LICENSE) |
 | 只读 MCP 工具及五个排障技能 | [MCP Server](python/integration/ops_mcp.py) · [Skills](python/skills/) · [加载入口](python/integration/holmes_runtime.py) |
-| 诊断评测、LLM-as-a-Judge 与报告 | [项目场景及评测入口](python/evaluation/) · [HolmesGPT 原生评测框架和选取的样本](third_party/holmesgpt/tests/llm/) |
+| 诊断评测、LLM-as-a-Judge 与报告 | [项目场景及评测入口](python/evaluation/) · [HolmesGPT 原生评测框架和完整用例库](third_party/holmesgpt/tests/llm/) |
 | 根据核验结果制定 Playbook、评估风险、等待审批、执行与回滚 | [自愈 Agent](python/agents/heal_agent.py) 与 [沙箱](python/core/remediation.py) |
 
 ## 轻量离线回放

@@ -1,27 +1,25 @@
-# 简历模板 — 多 Agent AIOps 项目
+# 多 Agent 智能运维系统
 
-> 根据你面试的岗位方向（Python/Java/Go），调整技术栈描述。
+## Python 项目简历模板
+
+**技术栈**　Python、LangGraph、FastAPI、Neo4j、MCP、Prometheus、Loki、SQLite
+
+- **监控告警 Agent**　融合 3σ、EWMA 与孤立森林，通过动态基线与多数投票识别指标异常，结合指纹去重、时间窗口和调用链聚合告警，为根因分析提供故障上下文。
+- **根因分析 Agent**　基于 ReAct 框架，在服务依赖知识图谱上用 BFS 筛选并排序候选根因，通过 MCP 查询指标、日志和 CMDB 快照，按需加载 5 个排障 Skills，交叉验证故障证据。
+- **故障自愈 Agent**　用 LangGraph 编排 Playbook，反向遍历拓扑评估影响范围，结合多维风险评分、预演和分级审批，在 SQLite 沙箱中实现断点续批、熔断与回滚。
+- **评测体系**　集成 307 个开源运维评测用例，自建 6 个故障回归场景，接入 LLM-as-a-Judge。选用 DeepSeek V4 Pro 的公开快速评测作为参考基线，22 项通过 19 项（86%），平均耗时 55.6 秒，平均每项成本 0.04 美元。
+
+### 单条根因分析经历
+
+**根因分析 Agent**　结合知识图谱 BFS 与 ReAct 推理，通过 MCP 查询多源运维数据，按需加载 5 个排障 Skills。集成 307 个开源评测用例和 LLM-as-a-Judge 评分器，自建 6 个故障回归场景。DeepSeek V4 Pro 公开基线在 22 项快速测试中通过 19 项（86%），平均耗时 55.6 秒，平均每项成本 0.04 美元。
+
+[评测范围与复现方式](../rca-evaluation.md) · [公开基线来源](https://holmesgpt.dev/dev/development/evaluations/history/results_20261104_150441/)
+
+公开基线与本项目的实测数据需分开说明。307 是导入的用例定义数，22 是上游快速评测的样本数，6 是项目自建合成场景数。脚本模型可验证流程，无法估计真实模型的根因定位准确率。
 
 ---
 
-## 模板一：Python / AI 方向
-
-```
-多 Agent 智能运维系统 (AIOps)                         2025.xx - 至今
-技术栈：Python / LangGraph / Kafka / Neo4j / Prometheus / FastAPI / Docker
-
-● 设计并实现基于事件驱动架构的多 Agent 协作系统，包含监控告警、根因分析、
-  故障自愈、变更审批 4 个专业 Agent，通过 Kafka 事件总线解耦通信
-
-● 基于 Neo4j 构建微服务拓扑知识图谱（11 个服务节点 + 15 条依赖关系），
-  实现 BFS 图遍历 + 贝叶斯推理的根因定位算法，MTTR 从 40min 降至 5min
-
-● 集成 3-Sigma / EWMA / Isolation Forest 三算法投票的动态阈值异常检测，
-  相比静态阈值误报率降低 85%，告警准确率提升至 92%
-
-● 设计三级自愈策略（L0 全自动 / L1 半自动 / L2 人工审批），配合熔断器 +
-  dry-run + 爆炸半径评估等安全护栏，自动修复覆盖 60%+ 常见故障场景
-```
+以下 Java 和 Go 模板仅供历史参考，其中的架构和性能数字不代表当前 Python 项目。
 
 ## 模板二：Java 后端方向
 
