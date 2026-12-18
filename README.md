@@ -18,7 +18,13 @@ python run_three_agents.py --setup
 
 ## 排障技能的渐进式披露和自进化
 
-运行时先展示技能目录，命中后才读取正文。诊断 Agent 可从已核验的 MCP 调用中提取指标组合，提出新增或修订建议。独立回放和评审后再合入技能库。
+项目提供两种方式。自动模式按名称与描述、正文、支撑文件三级披露，允许 Agent 在回答前把新 Skill 或正文修订保存到独立目录，新版本从下一次调查生效。运行以下离线演示可同时验证创建、模糊修订和会话隔离。接入真实服务时使用 `--serve --auto-skills`。详见[运行方式与边界](docs/auto-skills.md)和[回放报告](python/evaluation/auto-skill-replay.json)。
+
+```bash
+python run_three_agents.py --setup --skill-demo
+```
+
+候选评审模式从已核验的 MCP 调用中提取指标组合，提出新增或修订建议。独立回放和评审后再合入技能库。两种方式使用同一组模拟故障，结果不重复计数。
 
 ```bash
 python run_three_agents.py --setup --evolve-skills

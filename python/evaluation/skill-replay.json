@@ -13,7 +13,7 @@
       "trigger": "cache_miss_percent",
       "check": "backend_latency_ms",
       "before_sha256": null,
-      "after_sha256": "d3703dfc22d2d355547a17bf67c287362c992bc511a378dc2c8d751ffcdba6f1",
+      "after_sha256": "5799e4e53d6a63ec6c4846f39538c4cee97d2adcdaebc690ef00b81b441c47d5",
       "fetched_on_demand": true,
       "positive": "confirmed",
       "negative": "manual_review"
@@ -68,7 +68,7 @@
       "trigger": "queue_depth",
       "check": "worker_busy_percent",
       "before_sha256": null,
-      "after_sha256": "be24a549b1006bc91a9f1bc4c199bd5d3eeac351652eb8dc132e0240b762ce4d",
+      "after_sha256": "dbe4ed28b9ca51f2087e7d6f1818295f6d6a517654986169243ef8402e6c9496",
       "fetched_on_demand": true,
       "positive": "confirmed",
       "negative": "manual_review"
@@ -90,7 +90,7 @@
       "trigger": "thread_pool_usage_percent",
       "check": "blocked_threads",
       "before_sha256": null,
-      "after_sha256": "de9208ae28a0d0035fc0cb5ab0770bb05b440dc581a0df74ef78e4788b955191",
+      "after_sha256": "0b3320121ca4f5d651e9a36894d422d2f519e7cfcd0b928bc24257aea408856f",
       "fetched_on_demand": true,
       "positive": "confirmed",
       "negative": "manual_review"

@@ -30,6 +30,8 @@ py -3.12 run_three_agents.py --setup
 
 ## 2. 连接实际模型与数据源
 
+默认诊断入口为 `/api/chat`。可选的 `--serve --auto-skills` 使用本项目的 `/api/skill-chat`，允许模型持久化本地技能。请先阅读[三级披露与自动写入](auto-skills.md)。
+
 ### 在本机同时运行三个 Agent
 
 先完成第 1 节的安装。在仓库根目录创建单独的 HolmesGPT 配置目录，将[样例](../python/integration/holmes-config.example.yaml)复制为其中的 `config.yaml`。修改副本中的模型标识和 `prometheus_url`，确认数据源只允许读取，且指标标签能对应项目拓扑中的服务名。将监控样本提交给 AIOps 不会向 Prometheus 写入数据。

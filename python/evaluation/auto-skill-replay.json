@@ -1,0 +1,67 @@
+{
+  "mode": "scripted_auto_skills_synthetic_mcp",
+  "seed": 5,
+  "resource_checked": "cpu-saturation/references/metrics.md",
+  "fuzzy_patch_checked": "cpu-saturation",
+  "created": 3,
+  "patched": 5,
+  "replays": 16,
+  "results": [
+    {
+      "name": "cpu-saturation",
+      "action": "patch",
+      "sha256": "e5d6621b2c6f0fbaef460ddbec3cdf9a9d910c1958a3f2b12711d3618528e79f",
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "memory-leak",
+      "action": "patch",
+      "sha256": "3c46d9505b0e9968f453a5d6b849dafec2918c2c911339e8f9a646a409a5f031",
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "connection-pool",
+      "action": "patch",
+      "sha256": "33ee85eb3d66dd2be7b84b3f43e9acad24c59a304edeca8b4f7515c8a72f6bfd",
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "pod-restarts",
+      "action": "patch",
+      "sha256": "b1cc69d9851f04390ff73165670a86d435dc531d8ddac5f0d0f882368d6d2aca",
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "release-regression",
+      "action": "patch",
+      "sha256": "3a708fe3a81cf4c9068ac9064c3174c761e689f68aca450f450a529c5ec21101",
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "queue-depth",
+      "action": "create",
+      "sha256": "dbe4ed28b9ca51f2087e7d6f1818295f6d6a517654986169243ef8402e6c9496",
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "cache-miss-percent",
+      "action": "create",
+      "sha256": "5799e4e53d6a63ec6c4846f39538c4cee97d2adcdaebc690ef00b81b441c47d5",
+      "positive": "confirmed",
+      "negative": "manual_review"
+    },
+    {
+      "name": "thread-pool-usage-percent",
+      "action": "create",
+      "sha256": "0b3320121ca4f5d651e9a36894d422d2f519e7cfcd0b928bc24257aea408856f",
+      "positive": "confirmed",
+      "negative": "manual_review"
+    }
+  ]
+}

@@ -87,7 +87,7 @@ def render(check, skills):
         if matching or check.name in skills:
             raise ValueError("duplicate skill")
         before = (
-            f"---\nname: {check.name}\ndescription: Investigate high {trigger} alerts.\n---\n\n"
+            f"---\nname: {check.name}\ncategory: application\ndescription: Investigate high {trigger} alerts.\n---\n\n"
             f"Read {trigger} with ops_metric for the affected service. Compare with its baseline "
             "and peers in the same time window. Use ops_logs to look for corroboration.\n"
             "Use read-only tools. Cite measured observations, never this guide. If data is missing "

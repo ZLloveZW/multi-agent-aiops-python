@@ -15,12 +15,12 @@ from urllib.request import ProxyHandler, build_opener
 SOURCE = Path(__file__).resolve().parents[2] / "third_party" / "holmesgpt"
 
 
-def configure_investigation(config):
+def configure_investigation(config, *, managed=False):
     # The launcher owns paths and credentials. A model can only provide typed tool arguments.
     skills = Path(__file__).resolve().parents[1] / "skills"
     if root := os.getenv("OPS_SKILLS_DIR"):
         skills = Path(root).resolve(strict=True)
-    if str(skills) not in config.custom_skill_paths:
+    if not managed and str(skills) not in config.custom_skill_paths:
         config.custom_skill_paths.append(str(skills))
     env = {}
     for kind in ("LOKI", "PROMETHEUS"):
@@ -63,7 +63,15 @@ def serve(port):
     for module, expected in ((server, "server.py"), (holmes, "holmes/__init__.py")):
         if Path(module.__file__).resolve() != SOURCE / expected:
             raise RuntimeError(f"Unexpected module path for {module.__name__}")
-    configure_investigation(server.config)
+    overlay = os.getenv("OPS_LEARNED_SKILLS")
+    configure_investigation(server.config, managed=bool(overlay))
+    if overlay:
+        # Isolated interpreter (-I): expose only trusted project modules.
+        project = Path(__file__).resolve().parents[1]
+        sys.path.insert(1, str(project))
+        from integration.skill_tools import register
+
+        register(server, Path(os.getenv("OPS_SKILLS_DIR", project / "skills")), Path(overlay))
     print(f"HolmesGPT source loaded from {SOURCE}", flush=True)
     uvicorn.run(server.app, host="127.0.0.1", port=port, log_level="warning")
 

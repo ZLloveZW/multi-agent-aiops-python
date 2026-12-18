@@ -71,6 +71,22 @@ class SyntheticModel(Fixtures):
                 )
         self.respond({"status": "success", "data": {"resultType": "vector", "result": rows}})
 
+    def open_guide(self, messages, seen, skill):
+        if skill and not seen:
+            return call("guide", "fetch_skill", {"skill_id": skill})
+        return None
+
+    def suggest(self, skill, metric, signal, seen):
+        return call(
+            "proposal",
+            "SuggestSkills",
+            {
+                "trigger_metric": metric,
+                "check_metric": signal,
+                "updates_skill": skill,
+            },
+        )
+
     def do_POST(self):
         if self.path != "/v1/chat/completions":
             return self.send_error(404)
@@ -80,12 +96,13 @@ class SyntheticModel(Fixtures):
         seen = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
         metric, service = self.server.alert, self.server.service
         skill = locate(messages, metric)
-        if skill and not seen:
-            return self.tools(req, [call("guide", "fetch_skill", {"skill_id": skill})])
+        if request := self.open_guide(messages, seen, skill):
+            return self.tools(req, [request])
 
         guide = seen.get("guide", "")
         learned = probes_for(guide, metric)
-        if "SuggestSkills" not in names and not learned:
+        learning = "SuggestSkills" in names or "skill_manage" in names
+        if not learning and not learned:
             return self.send_error(400, "No matching check was retrieved on replay")
         if "primary" not in seen:
             # Cold start scans available secondary metrics. No access to the fixture's signal label here.
@@ -107,21 +124,8 @@ class SyntheticModel(Fixtures):
                 rows[key] = json.loads(match.group(1))[0]
         elevated = [k for k, row in rows.items() if k in LIMITS and float(row["value"][1]) > LIMITS[k]]
         confirmed = len(elevated) == 1
-        if confirmed and "SuggestSkills" in names and "proposal" not in seen and not learned:
-            return self.tools(
-                req,
-                [
-                    call(
-                        "proposal",
-                        "SuggestSkills",
-                        {
-                            "trigger_metric": metric,
-                            "check_metric": elevated[0],
-                            "updates_skill": skill,
-                        },
-                    )
-                ],
-            )
+        if confirmed and learning and "proposal" not in seen and not learned:
+            return self.tools(req, [self.suggest(skill, metric, elevated[0], seen)])
         refs = (
             [
                 {"tool_call_id": key, "quote": json.dumps(rows[key], separators=(",", ":"))}
@@ -183,10 +187,20 @@ async def investigate(agent, model, case, phase):
     return event.metadata.get("skill_candidate"), fetched, sorted(model.queries)
 
 
+def seed_catalog(target):
+    """Frozen guide bodies and the same operator-supplied read-only resources in both modes."""
+    shutil.copytree(SEED, target)
+    for folder in ("references", "templates"):
+        shutil.copytree(SKILLS / "cpu-saturation" / folder, target / "cpu-saturation" / folder)
+
+
 def build_candidates(paths, baseline, target):
     """Materialize into an isolated directory, never into the running skill tree."""
     skills = catalog(baseline)
-    shutil.copytree(baseline, target)
+    if baseline == SEED:
+        seed_catalog(target)
+    else:
+        shutil.copytree(baseline, target)
     changes = {}
     for path in paths:
         check, body = materialize(path, skills)
@@ -201,13 +215,14 @@ def build_candidates(paths, baseline, target):
     return changes
 
 
-def local_agent(url, key, root, inbox=None):
+def local_agent(url, key, root, inbox=None, *, auto=False):
     cfg = Settings(
         _env_file=None,
         holmes_url=url,
         holmes_api_key=key,
         holmes_model=None,
         skill_review_dir=inbox,
+        auto_skills=auto,
         holmes_timeout=90,
         holmes_min_confidence=0.7,
     )

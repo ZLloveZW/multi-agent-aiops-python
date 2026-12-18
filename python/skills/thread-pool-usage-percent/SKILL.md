@@ -1,5 +1,6 @@
 ---
 name: thread-pool-usage-percent
+category: application
 description: Investigate high thread_pool_usage_percent alerts.
 ---
 

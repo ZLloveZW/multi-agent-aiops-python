@@ -1,5 +1,6 @@
 ---
 name: queue-depth
+category: application
 description: Investigate high queue_depth alerts.
 ---
 

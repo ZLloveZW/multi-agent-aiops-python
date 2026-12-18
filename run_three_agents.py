@@ -32,7 +32,7 @@ def install(binary, *requirements):
     subprocess.run([*cmd, *requirements], cwd=ROOT, check=True)
 
 
-def run_api(port):
+def run_api(port, auto_skills=False):
     config = Path(os.environ.get("HOLMES_CONFIGPATH_DIR", "~/.holmes")).expanduser().resolve()
     if not (config / "config.yaml").is_file():
         raise SystemExit(
@@ -42,6 +42,10 @@ def run_api(port):
     holmes_env["HOLMES_CONFIGPATH_DIR"] = str(config)
     if holmes_env.get("OPS_CMDB_FILE"):
         holmes_env["OPS_CMDB_FILE"] = str(Path(holmes_env["OPS_CMDB_FILE"]).expanduser().resolve(strict=True))
+    if auto_skills:
+        holmes_env["OPS_LEARNED_SKILLS"] = str(config / "learned-skills")
+    else:
+        holmes_env.pop("OPS_LEARNED_SKILLS", None)
     holmes_env.setdefault("LOG_LEVEL", "WARNING")
     with local_holmes(HOLMES, config, holmes_env) as (url, token, engine):
         # Keep model credentials in the HolmesGPT process. Override the external URL for this run only.
@@ -57,7 +61,7 @@ def run_api(port):
             "PYTHONUTF8",
         }
         env = {k: v for k, v in os.environ.items() if k in permitted or k.startswith("AIOPS_")}
-        env.update(AIOPS_HOLMES_URL=url, AIOPS_HOLMES_API_KEY=token)
+        env.update(AIOPS_HOLMES_URL=url, AIOPS_HOLMES_API_KEY=token, AIOPS_AUTO_SKILLS=str(auto_skills))
         api = subprocess.Popen(
             [
                 str(AIOPS),
@@ -109,6 +113,8 @@ def main():
         action="store_true",
         help="With --eval only, call paid OpenAI models for diagnosis and judging",
     )
+    p.add_argument("--auto-skills", action="store_true", help="Enable automatic, isolated local Skill writes with --serve")
+    p.add_argument("--skill-demo", action="store_true", help="Exercise three disclosure levels, create and patch offline")
     p.add_argument("--evolve-skills", action="store_true", help="Generate and replay Skill changes locally")
     p.add_argument("--export-skills", type=Path, help="Export a replayed catalog for review")
     p.add_argument("--candidates", type=Path, help="Replay an existing review inbox against active Skills")
@@ -116,13 +122,15 @@ def main():
     p.add_argument("--report", type=Path, help="Save evaluation results as JSON")
     p.add_argument("--port", type=int, default=8000, help="AIOps API port in --serve mode")
     args = p.parse_args()
+    if args.auto_skills and not args.serve:
+        p.error("--auto-skills requires --serve")
     if args.live and not args.eval:
         p.error("--live requires --eval")
-    if args.report and not (args.eval or args.evolve_skills):
-        p.error("--report requires --eval or --evolve-skills")
+    if args.report and not (args.eval or args.evolve_skills or args.skill_demo):
+        p.error("--report requires --eval, --evolve-skills or --skill-demo")
     if (args.export_skills or args.candidates or args.scenarios) and not args.evolve_skills:
         p.error("Skill options require --evolve-skills")
-    if sum((args.eval, args.serve, args.collect_evals, args.evolve_skills)) > 1:
+    if sum((args.eval, args.serve, args.collect_evals, args.evolve_skills, args.skill_demo)) > 1:
         p.error("Choose one run mode")
     if args.live and not os.getenv("OPENAI_API_KEY", "").strip():
         p.error("Live evaluation needs OPENAI_API_KEY. Omit --live to run with local fixtures.")
@@ -133,6 +141,13 @@ def main():
             install(HOLMES, "-r", "python/evaluation/requirements.txt")
     if not AIOPS.is_file() or not HOLMES.is_file():
         p.error("Run python run_three_agents.py --setup with Python 3.12 first")
+    if args.skill_demo:
+        cmd = [str(AIOPS), "-m", "evaluation.skill_demo", str(HOLMES)]
+        if args.report:
+            if args.report.exists() or args.report.suffix.lower() != ".json":
+                p.error("Choose a new .json report")
+            cmd.append(str(args.report.absolute()))
+        return subprocess.call(cmd, cwd=APP)
     if args.evolve_skills:
         cmd = [str(AIOPS), "-m", "evaluation.skill_replay", "--python", str(HOLMES)]
         for option in ("export_skills", "report", "candidates", "scenarios"):
@@ -151,7 +166,7 @@ def main():
             cmd.extend(["--report", str(args.report.absolute())])
         return subprocess.call(cmd, cwd=APP)
     if args.serve:
-        return run_api(args.port)
+        return run_api(args.port, args.auto_skills)
     print(
         "本地联调模式，使用仓库内的 HolmesGPT 源码、测试模型、只读 MCP、模拟指标与日志、CMDB 快照和 SQLite 沙箱。",
         flush=True,

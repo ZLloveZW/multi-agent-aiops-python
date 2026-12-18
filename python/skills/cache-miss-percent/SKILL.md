@@ -1,5 +1,6 @@
 ---
 name: cache-miss-percent
+category: application
 description: Investigate high cache_miss_percent alerts.
 ---
 

@@ -76,6 +76,9 @@ def summarize_calls(calls):
         params = result.get("params")
         if name == "fetch_skill" and isinstance(params, dict) and isinstance(params.get("skill_id"), str):
             summary["skill"] = params["skill_id"]
+        if name == "skill_view" and isinstance(params, dict) and not params.get("resource"):
+            if isinstance(params.get("name"), str):
+                summary["skill"] = params["name"]
         summaries.append(summary)
     return summaries
 
@@ -92,7 +95,8 @@ class HolmesClient:
         cfg = self.config
         if not cfg.holmes_url:
             raise InvestigationError("holmes_not_configured")
-        url = str(cfg.holmes_url).rstrip("/") + "/api/chat"
+        endpoint = "/api/skill-chat" if cfg.auto_skills else "/api/chat"
+        url = str(cfg.holmes_url).rstrip("/") + endpoint
         headers = {}
         if cfg.holmes_api_key:
             headers["X-API-Key"] = cfg.holmes_api_key.get_secret_value()
@@ -106,7 +110,11 @@ class HolmesClient:
             "stream": False,
             "enable_tool_approval": False,
         }
-        if cfg.skill_review_dir is not None:
+        if cfg.auto_skills:
+            payload["additional_system_prompt"] = INSTRUCTIONS.replace(
+                "Use fetch_skill for a matching skill", "Use skill_view for local skills and fetch_skill for a matching upstream skill"
+            )
+        elif cfg.skill_review_dir is not None:
             payload["frontend_tools"] = [suggestion_tool()]
             payload["additional_system_prompt"] += REFLECTION
         if cfg.holmes_model:
