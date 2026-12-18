@@ -5,8 +5,6 @@ import asyncio
 import json
 import os
 import secrets
-import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -15,8 +13,6 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
-
-import httpx
 
 TOOL = "execute_prometheus_instant_query"
 QUERY = 'cpu_usage_percent{service="order-service"}'
@@ -142,11 +138,6 @@ def server(binary, script, work):
             },
         }
         (work / "config.yaml").write_text(json.dumps(config), encoding="utf-8")
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        token = secrets.token_hex(20)
-        url = f"http://127.0.0.1:{port}"
         env = {
             k: v
             for k, v in os.environ.items()
@@ -156,52 +147,17 @@ def server(binary, script, work):
             HOME=str(work),
             USERPROFILE=str(work),
             HOLMES_CONFIGPATH_DIR=str(work),
-            HOLMES_API_KEY=token,
             OPENAI_API_KEY="local-test",
             LITELLM_LOCAL_MODEL_COST_MAP="True",
             DO_NOT_TRACK="1",
-            ENABLED_BY_DEFAULT_TOOLSETS="",
             LOG_LEVEL="WARNING",
         )
-        proc = subprocess.Popen(
-            [
-                str(binary),
-                "-m",
-                "uvicorn",
-                script.stem + ":app",
-                "--app-dir",
-                str(script.parent),
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-                "--log-level",
-                "warning",
-            ],
-            env=env,
-            cwd=work,
-        )
+        from integration.holmes_runtime import local_holmes
+
         try:
-            with httpx.Client(trust_env=False, timeout=1) as c:
-                for _ in range(360):
-                    if proc.poll() is not None:
-                        raise RuntimeError("Upstream server exited during startup")
-                    try:
-                        if c.get(url + "/healthz").is_success:
-                            break
-                    except httpx.TransportError:
-                        pass
-                    time.sleep(0.25)
-                else:
-                    raise TimeoutError("HolmesGPT did not start")
-            yield url, token, model
+            with local_holmes(binary, work, env, script=script) as (url, token, _):
+                yield url, token, model
         finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
             model.shutdown()
             thread.join()
 
@@ -261,20 +217,20 @@ def main():
     env = Path(__file__).resolve().parents[1] / ".venv-holmes"
     executable = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     parser.add_argument("--python", type=Path, default=executable)
-    parser.add_argument("--server", type=Path, default=env / "server.py")
+    parser.add_argument("--server", type=Path, help="Override the vendored server for a compatibility test")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without -O so that integration assertions are enabled")
-    if not args.python.is_file() or not args.server.is_file():
-        parser.error("Install HolmesGPT 0.49.0 and server.py as described in docs/holmesgpt.md")
+    if not args.python.is_file() or (args.server is not None and not args.server.is_file()):
+        parser.error("Run python run_three_agents.py --setup from the repository root")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        with server(args.python.absolute(), args.server.resolve(), work) as (
+        with server(args.python.absolute(), args.server.resolve() if args.server else None, work) as (
             url,
             token,
             model,
         ):
-            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
             from config.settings import Settings
             from demo import run
 

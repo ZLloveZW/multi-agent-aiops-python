@@ -2,11 +2,30 @@
 
 监控 Agent 聚合告警，**HolmesGPT** 调用只读工具排查根因，故障自愈 Agent 用 LangGraph 处理风险评估、审批、执行和回滚。三个阶段共用同一份服务拓扑。
 
-**运行范围**　默认使用演示拓扑、内存事件总线和 SQLite 沙箱。API 只调用配置的 HolmesGPT 服务做诊断。未配置、调用失败或证据不足时进入 `manual_review`。自愈只修改本地模拟资源。
+## 从源码运行三个 Agent
 
-[HolmesGPT 接入与联调](docs/holmesgpt.md) 提供两种验证方式。可以用官方服务和本地测试接口跑完整流程，也可以连接自己的模型与 Prometheus。
+在仓库根目录使用 Python 3.12。首次运行会在 `python/` 下创建两个虚拟环境，安装依赖并启动本地联调。已有同名环境时会更新其中的依赖。首次安装需要访问 Python 包索引。
 
-## 快速体验
+```bash
+python run_three_agents.py --setup
+```
+
+再次运行用 `python run_three_agents.py`。看到 `HolmesGPT source loaded from` 和仓库中的 `third_party/holmesgpt` 路径，说明进程加载了内置源码。最后一行 `HolmesGPT integration passed 4 PromQL queries` 表示四条路径都通过了验证。
+
+- **联调** 使用本地测试模型和模拟 Prometheus 接口。HolmesGPT 的工具调用循环、PromQL 工具、证据核验、LangGraph 审批和 SQLite 沙箱执行都会实际运行。
+- **常驻 API** 按[配置指南](docs/holmesgpt.md)准备模型和只读数据源后，运行 `python run_three_agents.py --serve`。这会同时启动本地根因分析服务和 AIOps API。诊断失败或证据不足会转人工。
+- **执行范围** 为本地模拟资源。两个模式均不写入 Kubernetes。监控窗口和动态基线驻留内存，待审批计划持久化到 SQLite。
+
+## 源码分工
+
+| 工作 | 代码位置 |
+| --- | --- |
+| 监控投票、告警指纹、时间窗口和调用链聚合 | [监控 Agent](python/agents/monitor_agent.py) |
+| 读取整组告警、拓扑 BFS 找出未告警的下游依赖、核验每条工具引用 | [诊断适配器](python/agents/rca_agent.py) 与 [HTTP 协议](python/core/holmes.py) |
+| 模型多轮选取工具及 Prometheus 查询 | [HolmesGPT 0.49.0 运行时](third_party/holmesgpt/) · [上游版本](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d) · [Apache-2.0](third_party/holmesgpt/LICENSE) |
+| 根据核验结果制定 Playbook、评估风险、等待审批、执行与回滚 | [自愈 Agent](python/agents/heal_agent.py) 与 [沙箱](python/core/remediation.py) |
+
+## 轻量离线回放
 
 在 Python 3.12 虚拟环境中运行以下命令。默认 CLI 演示使用构造的 HTTP 响应，不需要密钥。它验证聚合和处置逻辑，跳过了实际的模型推理与外部工具查询。
 
@@ -29,7 +48,7 @@ python -m pytest -q
 
 ## 本地 API 与人工审批
 
-先按[接入指南](docs/holmesgpt.md)启动独立的 HolmesGPT 服务，并在 `python/.env` 配置 `AIOPS_HOLMES_URL` 和所需的 `AIOPS_HOLMES_API_KEY`。在 `python/` 下启动一个 worker。审批口令独立设置。建议只绑定回环地址，保持 SQLite 路径固定，重启后才能读取同一个检查点。
+使用 `--serve` 时，在启动前配置 `AIOPS_APPROVAL_TOKEN`，然后直接使用下方客户端。若已有外部 HolmesGPT 服务，在 `python/.env` 配置 `AIOPS_HOLMES_URL` 和所需的 `AIOPS_HOLMES_API_KEY`，用以下命令在 `python/` 下单独启动一个 AIOps worker。审批口令独立设置。建议只绑定回环地址，保持 SQLite 路径固定，重启后才能读取同一个检查点。
 
 **Windows PowerShell**
 

@@ -1,5 +1,7 @@
 # 三 Agent 架构与处置规则
 
+[本地启动脚本](../run_three_agents.py) 在两个隔离环境中运行三个 Agent。监控和自愈在 AIOps 进程中运行，根因分析通过 HTTP 调用仓库内的 [HolmesGPT 源码](../third_party/holmesgpt/)。
+
 请求进入内存窗口。关闭后的每个事件只调用一次根因分析。自愈 Agent 以事件 ID 作为 LangGraph 的 `thread_id`，审批与执行分别由两个节点处理。
 
 ```mermaid

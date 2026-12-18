@@ -1,41 +1,24 @@
 # 用 HolmesGPT 排查聚合告警
 
-本项目通过 [HolmesGPT 0.49.0 的 HTTP 服务](https://github.com/HolmesGPT/holmesgpt/blob/0.49.0/server.py) 调用 `POST /api/chat`。模型、工具集和数据源凭据由独立的 HolmesGPT 进程管理。AIOps 负责告警关联、证据核验、策略和审批。两个 Python 环境分别安装依赖。
+[HolmesGPT 源码](../third_party/holmesgpt/) 来自 [0.49.0](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d)。本仓库保留完整的 `holmes/` 包、服务入口、依赖元数据和[许可证](../third_party/holmesgpt/LICENSE)。上游将版本号在发布时写入软件包，因此直接从源码启动时日志可能显示开发版。模型推理和工具检索运行在独立进程，AIOps 通过 `POST /api/chat` 交付告警，核实结果后决定是否进入自愈。
 
-| 入口 | HolmesGPT | 模型与数据源 | 适合验证 |
-| --- | --- | --- | --- |
-| `python demo.py approve` | 固定 HTTP 响应 | 无外部请求 | 快速查看告警、审批和回滚 |
-| `python integration/holmes_smoke.py` | 官方服务和内置 Prometheus 工具 | 本机模拟模型与 Prometheus HTTP 接口 | 跨进程请求、工具调用、证据、审批和重启 |
-| FastAPI 或 `python demo.py approve --live` | 已配置的服务 | 使用该服务的模型与工具 | 对接自己的环境。CLI 仍使用合成告警、临时沙箱及模拟审批 |
+## 1. 第一次运行
 
-## 1. 启动官方服务做联调
-
-以下命令使用 Python 3.12，从仓库根目录开始。建议在 Linux 或 WSL 中运行。首次安装需要访问 PyPI 和 GitHub。已有独立的 HolmesGPT 服务时，可直接按第 2 节配置 AIOps。
+在仓库根目录使用 Python 3.12。以下两条命令按平台选一条执行。
 
 ```bash
-cd python
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-core.txt
-python -m venv .venv-holmes
-.venv-holmes/bin/python -m pip install holmesgpt==0.49.0
-curl -fLsS https://raw.githubusercontent.com/HolmesGPT/holmesgpt/0.49.0/server.py -o .venv-holmes/server.py
-python integration/holmes_smoke.py
+# Linux 或 macOS
+python3.12 run_three_agents.py --setup
 ```
-
-Windows PowerShell 可用以下命令。若上游依赖不支持本机平台，可在 WSL 中执行上面的命令。
 
 ```powershell
-cd python
-py -3.12 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements-core.txt
-py -3.12 -m venv .venv-holmes
-.venv-holmes\Scripts\python.exe -m pip install holmesgpt==0.49.0
-Invoke-WebRequest https://raw.githubusercontent.com/HolmesGPT/holmesgpt/0.49.0/server.py -OutFile .venv-holmes/server.py
-.venv\Scripts\python.exe integration/holmes_smoke.py
+# Windows PowerShell
+py -3.12 run_three_agents.py --setup
 ```
 
-[联调脚本](../python/integration/holmes_smoke.py) 也接受 `--python` 和 `--server` 指定独立解释器和官方入口路径。它在回环地址启动临时服务，不需要真实密钥。每轮测试都要经过以下过程。
+[启动脚本](../run_three_agents.py) 分别将 AIOps 核心依赖和仓库中的 HolmesGPT 源码安装到 `python/.venv`、`python/.venv-holmes`。两边依赖的 FastAPI 版本不同。安装时优先使用本机已有的 uv，否则使用 pip。首次安装需要访问 Python 包索引。已有同名环境时会更新相应依赖。Windows 若遇到上游依赖不支持本机平台，可在 WSL 下运行。
+
+重跑联调只需执行 `python run_three_agents.py`。[服务启动器](../python/integration/holmes_runtime.py) 会检查实际导入的包路径。[联调脚本](../python/integration/holmes_smoke.py) 在回环地址启动临时模型和 Prometheus 测试接口，不需要真实密钥。临时状态和数据库会在联调结束时清理。
 
 1. 在网关和订单服务注入同一 Trace 的三次异常。两次网关异常去重，窗口关闭后共同提交给 HolmesGPT。单独的 API 用例通过 FastAPI TestClient 投递订单指标，等待后台定时器关窗。
 2. 本地测试模型请求官方 `execute_prometheus_instant_query` 工具执行 `cpu_usage_percent{service="order-service"}`。本地 Prometheus 接口返回两个版本的样本。模型收到工具结果后才能返回带有调用 ID 和逐字引用的诊断。
@@ -45,22 +28,32 @@ Invoke-WebRequest https://raw.githubusercontent.com/HolmesGPT/holmesgpt/0.49.0/s
 
 ## 2. 连接实际模型与数据源
 
-**HolmesGPT 端**　已有服务时，确认它支持工具调用、严格 JSON Schema 和返回工具结果。新建本地服务时，先完成第 1 节安装。下面从 `python/` 启动，仅启用 Prometheus 示例。先把 [配置样例](../python/integration/holmes-config.example.yaml) 中的地址改为受信任的只读 Prometheus 接口。请用有实际指标的服务，其标签需能对应项目拓扑中的服务名。往 AIOps 提交样本不会把数据写入 Prometheus。
+### 在本机同时运行三个 Agent
+
+先完成第 1 节的安装。在仓库根目录创建单独的 HolmesGPT 配置目录，将[样例](../python/integration/holmes-config.example.yaml)复制为其中的 `config.yaml`。修改副本中的模型标识和 `prometheus_url`，确认数据源只允许读取，且指标标签能对应项目拓扑中的服务名。将监控样本提交给 AIOps 不会向 Prometheus 写入数据。
+
+以下示例使用 Bash。模型密钥和审批口令在本机输入。切勿提交到仓库。
 
 ```bash
 export HOLMES_CONFIGPATH_DIR="$(mktemp -d)"
-cp integration/holmes-config.example.yaml "$HOLMES_CONFIGPATH_DIR/config.yaml"
-export ENABLED_BY_DEFAULT_TOOLSETS=""
+cp python/integration/holmes-config.example.yaml "$HOLMES_CONFIGPATH_DIR/config.yaml"
+# 按实际环境编辑 $HOLMES_CONFIGPATH_DIR/config.yaml 后再继续
 read -rsp "OpenAI API key: " OPENAI_API_KEY
 export OPENAI_API_KEY
-read -rsp "Holmes service key: " HOLMES_API_KEY
-export HOLMES_API_KEY
-.venv-holmes/bin/python -m uvicorn server:app --app-dir .venv-holmes --host 127.0.0.1 --port 5050
+read -rsp "AIOps approval token: " AIOPS_APPROVAL_TOKEN
+export AIOPS_APPROVAL_TOKEN
+python run_three_agents.py --serve
 ```
 
-使用强随机的服务密钥。将模型密钥仅提供给 HolmesGPT。其他模型由管理员在服务侧配置。对接其他主机时请使用受保护的 HTTPS 服务。为调查进程单独授予最小只读权限，禁用通用命令、写操作和无关工具。AIOps 不会代为批准 HolmesGPT 的工具请求。提示词本身不能限制工具权限。
+Windows PowerShell 也可以使用 `$env:HOLMES_CONFIGPATH_DIR` 指定配置目录，配置模型密钥和审批口令后运行 `py -3.12 run_three_agents.py --serve`。
 
-**AIOps 端**　在另一个终端的 `python/` 中激活项目虚拟环境。参考 [配置样例](../python/.env.example) 在本地 `.env` 填入配置，已有文件时合并所需字段。不要将任何密钥提交到仓库。
+`--serve` 会给仓库内的 HolmesGPT 进程分配本机临时端口与随机服务密钥。AIOps 通过启动时的环境变量连接它，这次运行会覆盖已有的 `AIOPS_HOLMES_URL`、`AIOPS_HOLMES_API_KEY`，不会修改 `.env`。待审批的 L1 计划另需独立的 `AIOPS_APPROVAL_TOKEN`。打开 [API 文档](http://127.0.0.1:8000/docs)，按 [README](../README.md) 提交指标。可用 `--port 8080` 更改 API 端口。Ctrl+C 关闭两个进程。
+
+启动时会禁用默认工具集。请只给配置文件中的工具授予最小只读权限。禁用通用命令、写操作和无关工具。AIOps 不代为批准 HolmesGPT 的工具请求。实际模型调用可能产生费用。
+
+### 连接已部署的外部 HolmesGPT
+
+若已有独立服务，确认它支持工具调用、严格 JSON Schema 和返回工具结果。参照 [配置样例](../python/.env.example) 填写 `python/.env`。使用受保护的 HTTPS 服务。在 `python/` 激活项目虚拟环境并用下面的 uvicorn 命令只启动 AIOps。此模式不使用 `--serve`。
 
 | 变量 | 作用 | 缺省值 |
 | --- | --- | --- |
@@ -77,7 +70,7 @@ export HOLMES_API_KEY
 python -m uvicorn api.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-`GET /` 中的 `holmes_configured` 只表示配置了地址。按 [README](../README.md) 提交指标，用 `GET /api/v1/incidents/{incident_id}` 查看调查状态、`rca.evidence` 和 `audit`。可在同一拓扑中加入未告警的依赖，观察它是否进入候选。接入真实模型可能产生费用，诊断服务及模型提供商会收到告警字段或调查数据。敏感日志应在源侧脱敏。AIOps 不存整段工具会话，但会保存告警、诊断和引用片段。查询 API 仅供可信环境使用。
+`GET /` 中的 `holmes_configured` 只表示配置了地址。按 [README](../README.md) 提交指标，用 `GET /api/v1/incidents/{incident_id}` 查看调查状态、`rca.evidence` 和 `audit`。接入真实模型可能产生费用，诊断服务及模型提供商会收到告警字段或调查数据。敏感日志应在源侧脱敏。AIOps 不存整段工具会话，但会保存告警、诊断和引用片段。查询 API 仅供可信环境使用。
 
 ## 3. 判断是否通过与排错
 
