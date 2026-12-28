@@ -31,9 +31,22 @@ python run_three_agents.py --serve --auto-skills
 
 该开关在本地 HolmesGPT 进程启用受 API 密钥保护的 `/api/skill-chat`，同时切换 AIOps 的诊断客户端。原始 `/api/chat` 保持可用。项目没有修改上游源码。自动模式使用请求独立的工具列表，只开放排障技能、任务清单、三个只读 MCP 工具和已配置的 Prometheus 即时与区间查询工具。工具名与返回的引用都经过诊断适配器检查，技能和文件不能成为自愈依据。
 
-自动模式直接向 `$HOLMES_CONFIGPATH_DIR/learned-skills/<name>/SKILL.md` 写入，通过同名文件覆盖读取优先级。未设置配置路径时，默认目录为 `~/.holmes/learned-skills/`。项目自带的 `python/skills/` 不会被写入。仅在可信的单环境、单进程实例启用此模式。不同团队、环境应隔离目录。自动写入发生在工具调用时，即使后续诊断失败也保留已通过检查的写入。模型选择和文本扫描都有局限，错误经验可能延续到后续调查。
+### 审阅、发布与撤回
 
-如需人工审查，使用普通 `--serve` 并设置 `AIOPS_SKILL_REVIEW_DIR`，详见[候选评审流程](skill-evolution.md)。自动模式不经过候选区。停用自动模式可恢复使用仓库内的技能。要撤销某个局部修改，可在停服后将对应的本地技能目录移到独立备份目录，再重启服务。
+常驻服务将新建和修订的技能写入私有目录下的 `learned-skills/reviews.sqlite`。候选内容不会进入下一次诊断，模型也没有发布权限。调查失败时候选可以留存供审查。演示命令 `--skill-demo` 在临时目录中直接生效，用于验证多轮读取。两种模式都不会改写仓库中的原始技能。
+
+使用与服务一致的配置目录和 Python 环境。在仓库的 `python/` 目录中运行以下命令，Windows 使用 `.venv\Scripts\python.exe`。将 `REVISION_ID` 替换成第一条命令列出的完整摘要。
+
+```bash
+.venv/bin/python -m evaluation.review_skill list
+.venv/bin/python -m evaluation.review_skill diff REVISION_ID
+.venv/bin/python -m evaluation.review_skill publish REVISION_ID
+.venv/bin/python -m evaluation.review_skill rollback REVISION_ID
+```
+
+前两条命令用于检查候选和差异。审查通过后再运行第三条，只有需要撤回时才运行最后一条。发布命令会在独立的临时环境加载候选，用脚本模型、只读 MCP 和[已登记的场景](../python/evaluation/skill_scenarios.json)各回放一次正例和反例。要求正例命中技能并确认诊断，反例缺少辅助信号时转人工。未匹配已支持的指标组合、工具调用不符、当前版本变化都会阻止发布。
+
+回放解析正文中的 `## Cross-check for high <主指标>` 和下一段的 `Query ops_metric for <辅助指标> `。它验证特定格式的调查步骤，不评估整份自由文本的正确性。请同时人工审阅。版本记录包含原文，需要限制目录访问权限。停用 `--auto-skills` 可只使用随仓库提供的技能。普通 `--serve` 另外支持[结构化候选评审](skill-evolution.md)。
 
 ## 三个层级
 
@@ -66,4 +79,4 @@ cd python
 
 写入有七项控制，包括名称校验、UTF-8 文件大小上限 100 KiB、类别白名单、Frontmatter 校验、同名及旧版本冲突检查、文本安全扫描和同目录临时文件原子替换。扫描覆盖部分凭据、指令覆盖、危险命令、隐藏控制字符等常见模式，不保证识别全部敏感信息或恶意文本。
 
-每次 RCA 调查持有独立版本快照。保存成功立即使进程中的对应缓存失效，当前调查继续读取旧快照，下一次调查读取新版本。该机制保持调查期间的提示词稳定，不保证模型供应商的 Prompt Cache 命中率。
+每次 RCA 调查持有独立版本快照。发布或撤回后，当前调查继续读取旧快照，下一次调查按文件版本刷新。该机制保持调查期间的提示词稳定，不保证模型供应商的 Prompt Cache 命中率。

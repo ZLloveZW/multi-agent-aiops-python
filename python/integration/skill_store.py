@@ -292,6 +292,8 @@ class SkillSession:
             content = previous.header + body
         else:
             raise Rejected("invalid action")
-        self.store.commit(name, previous, content)
+        revision = self.store.commit(name, previous, content)
         self.written.add(name)
+        if revision:
+            return f"Queued {name} ({method}) for review: {revision}. No active change."
         return f"Saved {name} ({method}). Visible in the next investigation."

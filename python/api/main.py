@@ -5,16 +5,16 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field, FiniteFloat, StrictBool, model_validator
-
 from agents.heal_agent import ApprovalConflict
 from config.settings import settings
 from core.clock import utcnow
 from core.event_bus import InMemoryEventBus
-from core.knowledge_graph import Neo4jKnowledgeGraph, create_demo_knowledge_graph
+from core.knowledge_graph import create_demo_knowledge_graph
 from core.orchestrator import Orchestrator
+from core.topology import snapshot
+from fastapi import FastAPI, Header, HTTPException
 from models.time_series import EnsembleDetector, generate_demo_metrics
+from pydantic import BaseModel, Field, FiniteFloat, StrictBool, model_validator
 
 event_bus = InMemoryEventBus()
 orchestrator = None
@@ -33,26 +33,36 @@ async def collect_due(flow, done):
                 logger.exception("failed to finalize alert window")
 
 
+async def refresh_topology(flow, done):
+    global knowledge_graph
+    while not done.is_set():
+        try:
+            await asyncio.wait_for(done.wait(), timeout=settings.topology_poll_seconds)
+        except TimeoutError:
+            try:
+                graph = await asyncio.to_thread(snapshot, settings)
+                await flow.replace_topology(graph)
+                knowledge_graph = graph
+            except Exception:
+                logger.exception("Keeping the last valid topology after a refresh failure")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global orchestrator, knowledge_graph
-    if settings.use_neo4j:
-        neo = Neo4jKnowledgeGraph(settings.neo4j_uri, settings.neo4j_user, settings.neo4j_password)
-        try:
-            knowledge_graph = await asyncio.to_thread(neo.snapshot)
-        finally:
-            neo.close()
-    else:
-        knowledge_graph = create_demo_knowledge_graph()
+    dynamic = settings.use_neo4j or settings.topology_dir is not None
+    knowledge_graph = await asyncio.to_thread(snapshot, settings) if dynamic else create_demo_knowledge_graph()
     await event_bus.start()
     orchestrator = Orchestrator(event_bus, knowledge_graph, settings)
     done = asyncio.Event()
-    task = asyncio.create_task(collect_due(orchestrator, done))
+    tasks = [asyncio.create_task(collect_due(orchestrator, done))]
+    if dynamic:
+        tasks.append(asyncio.create_task(refresh_topology(orchestrator, done)))
     try:
         yield
     finally:
         done.set()
-        await task
+        await asyncio.gather(*tasks)
         orchestrator.close()
         await event_bus.stop()
 
@@ -162,6 +172,7 @@ async def list_incidents():
                 s.incident_id: s
                 for s in [
                     *orchestrator.monitor.pending.values(),
+                    *orchestrator.monitor.recovered.values(),
                     *orchestrator.investigating.values(),
                     *saved,
                 ]

@@ -30,7 +30,7 @@ py -3.12 run_three_agents.py --setup
 
 ## 2. 连接实际模型与数据源
 
-默认诊断入口为 `/api/chat`。可选的 `--serve --auto-skills` 使用本项目的 `/api/skill-chat`，允许模型持久化本地技能。请先阅读[三级披露与自动写入](auto-skills.md)。
+默认诊断入口为 `/api/chat`。可选的 `--serve --auto-skills` 使用本项目的 `/api/skill-chat`，允许模型提交本地技能候选，发布前需要审阅和回放。请先阅读[三级披露与自动写入](auto-skills.md)。
 
 ### 在本机同时运行三个 Agent
 
@@ -53,7 +53,7 @@ python run_three_agents.py --serve
 
 Windows PowerShell 也可以使用 `$env:HOLMES_CONFIGPATH_DIR` 指定配置目录，配置模型密钥和审批口令后运行 `py -3.12 run_three_agents.py --serve`。
 
-`--serve` 会给仓库内的 HolmesGPT 进程分配本机临时端口与随机服务密钥。AIOps 通过启动时的环境变量连接它，这次运行会覆盖已有的 `AIOPS_HOLMES_URL`、`AIOPS_HOLMES_API_KEY`，不会修改 `.env`。待审批的 L1 计划另需独立的 `AIOPS_APPROVAL_TOKEN`。打开 [API 文档](http://127.0.0.1:8000/docs)，按 [README](../README.md) 提交指标。可用 `--port 8080` 更改 API 端口。Ctrl+C 关闭两个进程。
+`--serve` 会给仓库内的 HolmesGPT 进程分配本机临时端口与随机服务密钥。AIOps 通过启动时的环境变量连接它，这次运行会覆盖已有的 `AIOPS_HOLMES_URL`、`AIOPS_HOLMES_API_KEY`，不会修改 `.env`。待审批的 L1 计划另需独立的 `AIOPS_APPROVAL_TOKEN`。打开 [API 文档](http://127.0.0.1:8000/docs)，按 [API 示例](api.md) 提交指标。可用 `--port 8080` 更改 API 端口。Ctrl+C 关闭两个进程。
 
 启动时会禁用默认工具集。请只给配置文件中的工具授予最小只读权限。禁用通用命令、写操作和无关工具。AIOps 不代为批准 HolmesGPT 的工具请求。实际模型调用可能产生费用。
 
@@ -76,7 +76,7 @@ Windows PowerShell 也可以使用 `$env:HOLMES_CONFIGPATH_DIR` 指定配置目�
 python -m uvicorn api.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-`GET /` 中的 `holmes_configured` 只表示配置了地址。按 [README](../README.md) 提交指标，用 `GET /api/v1/incidents/{incident_id}` 查看调查状态、`rca.evidence` 和 `audit`。接入真实模型可能产生费用，诊断服务及模型提供商会收到告警字段或调查数据。敏感日志应在源侧脱敏。AIOps 不存整段工具会话，但会保存告警、诊断和引用片段。查询 API 仅供可信环境使用。
+`GET /` 中的 `holmes_configured` 只表示配置了地址。按 [API 示例](api.md) 提交指标，用 `GET /api/v1/incidents/{incident_id}` 查看调查状态、`rca.evidence` 和 `audit`。接入真实模型可能产生费用，诊断服务及模型提供商会收到告警字段或调查数据。敏感日志应在源侧脱敏。AIOps 不存整段工具会话，但会保存告警、诊断和引用片段。查询 API 仅供可信环境使用。
 
 ## 3. 判断是否通过与排错
 

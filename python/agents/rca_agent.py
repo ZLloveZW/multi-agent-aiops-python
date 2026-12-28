@@ -5,12 +5,14 @@ import json
 import re
 from collections import Counter, deque
 
-from agents.base_agent import BaseAgent
 from config.settings import settings
+from core.evidence import check_consistency
 from core.holmes import HolmesClient, InvestigationError
 from core.knowledge_graph import create_demo_knowledge_graph
 from core.skill_learning import SKILLS, propose, stage
 from models.events import AgentType, IncidentState, RCAEvent
+
+from agents.base_agent import BaseAgent
 
 LABELS = {
     "namespace",
@@ -33,6 +35,9 @@ def alert_record(alert):
         "name": alert.metric_name or alert.alert_name,
         "value": alert.metric_value,
         "direction": alert.metadata.get("direction"),
+        "latest": alert.metadata.get("latest", alert.metric_value),
+        "peak": alert.metadata.get("peak", alert.metric_value),
+        "last_seen": alert.metadata.get("last_seen", alert.timestamp.isoformat()),
         "baseline": alert.metadata.get("expected"),
         "votes": alert.votes,
         "first_seen": alert.timestamp.isoformat(),
@@ -183,6 +188,7 @@ class RCAAgent(BaseAgent):
                 raise InvestigationError("out_of_scope_target")
             hits = verified_evidence(report, calls)
             event.evidence.extend(hits)
+            check_consistency(report, calls)
             event.target_service = report.target_service
             event.root_cause = report.root_cause
             event.confidence = report.confidence

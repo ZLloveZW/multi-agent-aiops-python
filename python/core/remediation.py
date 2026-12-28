@@ -5,8 +5,10 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
+import httpx
 from agents.heal_policy import L2, REMEDIATION_PLAYBOOKS
 from config.settings import settings
+from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,47 @@ def desired(action, before):
     raise InvalidPlan("unsupported or already applied")
 
 
+class ServiceHealth(BaseModel):
+    model_config = ConfigDict(strict=True, allow_inf_nan=False, extra="forbid")
+    service: str
+    observed_at: float
+    requests: int = Field(gt=0)
+    error_rate: float = Field(ge=0, le=1)
+    p99_ms: float = Field(ge=0)
+
+
+class BusinessProbe:
+    """Read one post-change sample from an explicitly configured health adapter."""
+
+    def __init__(self, config, clock, transport=None):
+        self.config = config
+        self.clock = clock
+        self.transport = transport
+
+    def __call__(self, service, plan):
+        started = self.clock()
+        params = {"service": service, "since": started}
+        with (
+            httpx.Client(
+                timeout=self.config.health_timeout, trust_env=False, transport=self.transport
+            ) as client,
+            client.stream("GET", str(self.config.health_probe_url), params=params) as response,
+        ):
+            response.raise_for_status()
+            data = bytearray()
+            for block in response.iter_bytes():
+                if len(data) + len(block) > 8192 or self.clock() - started > self.config.health_timeout:
+                    return False
+                data.extend(block)
+        sample = ServiceHealth.model_validate_json(data)
+        return (
+            sample.service == service
+            and started <= sample.observed_at <= self.clock()
+            and sample.error_rate <= self.config.health_max_error_rate
+            and sample.p99_ms <= self.config.health_max_p99_ms
+        )
+
+
 class Sandbox:
     """单进程执行。BEGIN IMMEDIATE 串行化复核、试探、执行与结果写入。"""
 
@@ -38,6 +81,8 @@ class Sandbox:
         self.db = sqlite3.connect(path, timeout=15, check_same_thread=False)
         self.config = config
         self.probe = probe
+        if probe is None and config.health_probe_url:
+            self.probe = BusinessProbe(config, clock)
         self.clock = clock
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS resources (
@@ -122,8 +167,8 @@ class Sandbox:
             )
             try:
                 ok = self._readback(service, plan) and (self.probe is None or self.probe(service, plan))
-            except Exception:
-                logger.exception("Probe failed for %s on %s", action, service)
+            except Exception:  # noqa: BLE001 - injected probes must fail closed without logging raw data
+                logger.warning("Probe failed for %s on %s", action, service)
                 ok = False
             if ok:
                 result, failures, retry = "verified", 0, 0

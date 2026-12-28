@@ -41,7 +41,12 @@ class Settings(BaseSettings):
     holmes_min_confidence: float = Field(0.7, ge=0.3, le=1)
     holmes_concurrency: int = Field(3, ge=1, le=16)
 
-    @field_validator("holmes_url")
+    health_probe_url: AnyHttpUrl | None = None
+    health_max_error_rate: float = Field(0.01, ge=0, le=1)
+    health_max_p99_ms: float = Field(500, gt=0)
+    health_timeout: float = Field(2, gt=0, le=5)
+
+    @field_validator("holmes_url", "health_probe_url")
     @classmethod
     def validate_url(cls, url):
         if url and (url.username or url.password or url.query or url.fragment):
@@ -54,8 +59,14 @@ class Settings(BaseSettings):
     state_db: str = "aiops.sqlite"
     approval_token: SecretStr | None = None
     use_neo4j: bool = False
+    topology_dir: Path | None = None
+    topology_poll_seconds: int = Field(60, ge=1, le=3600)
+    trace_ttl_hours: int = Field(24, ge=1, le=8760)
     aggregation_seconds: int = Field(60, ge=1)
     dedup_seconds: int = Field(300, ge=1)
+    recovery_points: int = Field(3, ge=1, le=100)
+    forest_refresh_points: int = Field(20, ge=1, le=1000)
+    forest_cache_size: int = Field(128, ge=1, le=1024)
     history_points: int = Field(120, ge=20)
     circuit_breaker_threshold: int = Field(5, ge=1)
     circuit_breaker_timeout: int = Field(60, ge=1)

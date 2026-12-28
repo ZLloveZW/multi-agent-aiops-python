@@ -6,8 +6,9 @@ from agents.heal_agent import HealAgent
 from agents.monitor_agent import MonitorAgent
 from agents.rca_agent import RCAAgent
 from config.settings import settings
-from core.knowledge_graph import create_demo_knowledge_graph
 from models.events import IncidentState
+
+from core.knowledge_graph import create_demo_knowledge_graph
 
 
 class Orchestrator:
@@ -19,6 +20,11 @@ class Orchestrator:
         self.investigating: dict[str, IncidentState] = {}
         self.heal = HealAgent(event_bus, self.topology, config, executor=executor)
         self.lock = asyncio.Lock()
+
+    async def replace_topology(self, graph):
+        async with self.lock:
+            await asyncio.to_thread(self.heal.replace_topology, graph)
+            self.topology = self.monitor.topology = self.rca.topology = graph
 
     async def _investigate(self, state):
         state.status = "investigating"
@@ -84,6 +90,7 @@ class Orchestrator:
     def get_checkpoint(self, incident_id):
         return (
             self.monitor.pending.get(incident_id)
+            or self.monitor.recovered.get(incident_id)
             or self.investigating.get(incident_id)
             or self.heal.get(incident_id)
         )

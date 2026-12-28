@@ -37,3 +37,6 @@ __pycache__/
 # Local Skill review inbox and unapproved exports
 .skill-review/
 .skill-preview/
+
+# Local topology snapshots and trace identifiers
+/.topology/

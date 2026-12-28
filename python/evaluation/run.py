@@ -66,11 +66,11 @@ class EvaluationServer(Fixtures):
         else:
             case = self.server.scenario
             seen = {m["tool_call_id"]: m["content"] for m in payload["messages"] if m["role"] == "tool"}
-            if not seen:
+            if not seen and self.server.include_skills:
                 if case["skill"] not in str(payload["messages"]):
                     return self.send_error(400)
                 calls = [call("guide", "fetch_skill", {"skill_id": case["skill"]})]
-            elif len(seen) == 1 and "<skill>" in seen.get("guide", ""):
+            elif not seen or (len(seen) == 1 and "<skill>" in seen.get("guide", "")):
                 calls = [
                     call("logs", "ops_logs", {"service": SERVICE}),
                     call("metric", "ops_metric", {"service": SERVICE, "metric": case["metric"]}),
@@ -203,7 +203,7 @@ def judge(args, work, model, answers):
     return scores if args.live else None
 
 
-async def evaluate(args):
+async def evaluate_group(args, include_skills):
     cases = json.loads((HERE / "cases.json").read_text(encoding="utf-8"))
     model_name = os.getenv("AIOPS_EVAL_MODEL", "gpt-4o") if args.live else None
     if args.live and any(
@@ -215,20 +215,26 @@ async def evaluate(args):
     answers = []
     with tempfile.TemporaryDirectory() as d:
         work = Path(d)
+        empty = work / "empty"
+        empty.mkdir()
         with server(
             args.python,
             None,
             work,
             handler=EvaluationServer,
+            skill_root=None if include_skills else empty,
             live_model=("openai/" + model_name if model_name else None),
         ) as (url, key, model):
             model.live = args.live
+            model.include_skills = include_skills
             model.probes = []
             cfg = Settings(
                 _env_file=None,
                 holmes_url=url,
                 holmes_api_key=key,
                 holmes_model=None,
+                auto_skills=False,
+                skill_review_dir=None,
                 holmes_min_confidence=0.7,
                 holmes_timeout=120,
                 rca_max_depth=5,
@@ -236,14 +242,16 @@ async def evaluate(args):
             for case in cases:
                 model.scenario = case
                 row, output = await diagnose(cfg, case)
-                if output is None:
+                if output is None and not args.live:
                     raise SystemExit(f"{case['id']}: no valid diagnosis ({row['reason']}). Scoring aborted.")
                 rows.append(row)
-                answers.append({"expected_output": case["expected_output"], "output": output})
+                row["answered"] = output is not None
+                if output is not None:
+                    answers.append({"expected_output": case["expected_output"], "output": output})
                 print(case["id"], row["status"], row["reason"], row.get("tools"), flush=True)
-            scores = judge(args, work, model, answers)
+            scores = judge(args, work, model, answers) if answers else []
     if scores is not None:
-        for row, score in zip(rows, scores, strict=True):
+        for row, score in zip([r for r in rows if r["answered"]], scores, strict=True):
             row["judge_score"] = score
     tokens = [r["tokens"] for r in rows if r.get("tokens")]
     summary = {
@@ -251,28 +259,46 @@ async def evaluate(args):
         "model": model_name,
         "judge": os.getenv("CLASSIFIER_MODEL", "gpt-4.1") if args.live else "local A/B probes",
         "cases": len(rows),
+        "project_skills": include_skills,
+        "answered": len(answers),
         "skill_hits": sum(r["skill_hit"] for r in rows),
         "expected_routes": sum(r["route_ok"] for r in rows),
         "mean_latency_s": round(statistics.mean(r["elapsed_s"] for r in rows), 3),
         "mean_tool_calls": statistics.mean(r.get("calls", 0) for r in rows),
         "mean_model_tokens": statistics.mean(tokens) if args.live and len(tokens) == len(rows) else None,
-        "judge_pass_rate": statistics.mean(scores) if scores is not None else None,
+        "judge_pass_rate": sum(scores) / len(rows) if scores is not None else None,
+        "end_to_end_pass_rate": (
+            sum(r["route_ok"] and r.get("judge_score") == 1 for r in rows) / len(rows) if args.live else None
+        ),
     }
     if not args.live:
         for row in rows:
             row["tokens"] = None
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    if args.report:
-        with args.report.open("x", encoding="utf-8") as report:
-            json.dump({"summary": summary, "results": rows}, report, ensure_ascii=False, indent=2)
-            report.write("\n")
     if not args.live and not all(
-        r["route_ok"] and r["skill_hit"] and {"ops_cmdb", "ops_metric", "ops_logs"} <= set(r.get("tools", []))
+        r["route_ok"]
+        and r["skill_hit"] == include_skills
+        and {"ops_cmdb", "ops_metric", "ops_logs"} <= set(r.get("tools", []))
         for r in rows
     ):
         raise SystemExit("Local protocol regression failed")
-    if any(r.get("calls") is None for r in rows):
+    if not args.live and any(r.get("calls") is None for r in rows):
         raise SystemExit("Incomplete investigations. Check diagnosis backend and timeout.")
+
+    return {"summary": summary, "results": rows}
+
+
+async def evaluate(args):
+    report = await evaluate_group(args, True)
+    if args.compare:
+        control = await evaluate_group(args, False)
+        if [row["id"] for row in report["results"]] != [row["id"] for row in control["results"]]:
+            raise RuntimeError("Mismatched scenario IDs")
+        report["without_project_skills"] = control
+    if args.report:
+        with args.report.open("x", encoding="utf-8") as output:
+            json.dump(report, output, ensure_ascii=False, indent=2)
+            output.write("\n")
 
 
 if __name__ == "__main__":
@@ -280,6 +306,7 @@ if __name__ == "__main__":
     parser.add_argument("--python", type=Path, required=True)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--compare", action="store_true")
     args = parser.parse_args()
     if args.live and not os.getenv("OPENAI_API_KEY"):
         parser.error("--live requires OPENAI_API_KEY")
