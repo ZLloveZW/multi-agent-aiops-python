@@ -6,7 +6,7 @@
 
 ## 1. 先排查，再决定能否处置
 
-[诊断适配器](../../python/agents/rca_agent.py)整理仍活跃的告警、首发服务和依赖图候选，交给[诊断客户端](../../python/core/holmes.py)。轻量演示会直接回放响应。想看到真正的工具请求，请从仓库根目录运行完整联调。
+[诊断适配器](../../python/agents/rca_agent.py)整理仍活跃的告警、首发服务和依赖图候选，交给[诊断客户端](../../python/core/rca_client.py)。轻量演示会直接回放响应。想看到真正的工具请求，请从仓库根目录运行完整联调。
 
 ```bash
 python run_three_agents.py --setup
@@ -77,7 +77,7 @@ flowchart TD
 ## 5. 运行三个反例
 
 ```bash
-python/.venv/bin/python -m pytest -q python/tests/test_holmes.py::test_contradictory_quote_stops_auto_heal
+python/.venv/bin/python -m pytest -q python/tests/test_rca_client.py::test_contradictory_quote_stops_auto_heal
 python/.venv/bin/python -m pytest -q python/tests/test_topology.py::test_new_caller_invalidates_pending_approval
 python/.venv/bin/python -m pytest -q python/tests/test_heal.py::test_rollback_breaker_and_recovery
 ```

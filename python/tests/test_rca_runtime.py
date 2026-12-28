@@ -4,8 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-
-from integration import holmes_runtime as runtime
+from integration import rca_runtime as runtime
 
 
 def test_missing_vendored_source_never_falls_back_to_a_wheel(tmp_path, monkeypatch):
@@ -22,7 +21,7 @@ def test_startup_failure_stops_before_the_api_is_started(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.subprocess, "Popen", popen)
     with (
         pytest.raises(RuntimeError, match="before startup"),
-        runtime.local_holmes(sys.executable, tmp_path, {}),
+        runtime.compatibility_server(sys.executable, tmp_path, {}),
     ):
         pytest.fail("A failed server must not be used for diagnosis")
     proc.wait.assert_called_once()
@@ -39,7 +38,7 @@ def test_isolated_source_process_and_cleanup_on_error(tmp_path, monkeypatch):
     env = {"HOLMES_API_KEY": "old", "ENABLED_BY_DEFAULT_TOOLSETS": "internet"}
     with (
         pytest.raises(ValueError, match="cancel"),
-        runtime.local_holmes(sys.executable, tmp_path, env) as (url, token, _),
+        runtime.compatibility_server(sys.executable, tmp_path, env) as (url, token, _),
     ):
         args = popen.call_args.args[0]
         settings = popen.call_args.kwargs["env"]

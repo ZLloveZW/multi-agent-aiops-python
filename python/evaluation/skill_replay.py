@@ -12,9 +12,9 @@ from urllib.parse import parse_qs, urlsplit
 from agents.rca_agent import RCAAgent
 from config.settings import Settings
 from core.event_bus import InMemoryEventBus
-from core.holmes import HolmesClient
+from core.rca_client import RCAClient
 from core.skill_learning import CHECKS, SKILLS, catalog, digest, materialize
-from integration.holmes_smoke import Fixtures, server
+from integration.rca_smoke import Fixtures, server
 from models.events import AlertEvent, IncidentState, Severity
 
 from evaluation.run import HERE, call
@@ -225,7 +225,7 @@ def local_agent(connection, root, inbox=None, *, auto=False):
         holmes_timeout=90,
         holmes_min_confidence=0.7,
     )
-    return RCAAgent(InMemoryEventBus(), config=cfg, client=HolmesClient(cfg), skill_root=root)
+    return RCAAgent(InMemoryEventBus(), config=cfg, client=RCAClient(cfg), skill_root=root)
 
 
 async def experiment(binary, work, proposals=None, scenarios=SCENARIOS):

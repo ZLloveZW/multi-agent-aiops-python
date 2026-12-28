@@ -15,8 +15,8 @@ from urllib.parse import parse_qs, urlsplit
 from agents.rca_agent import RCAAgent
 from config.settings import Settings
 from core.event_bus import InMemoryEventBus
-from core.holmes import HolmesClient
-from integration.holmes_smoke import Fixtures, server
+from core.rca_client import RCAClient
+from integration.rca_smoke import Fixtures, server
 from models.events import AlertEvent, IncidentState, Severity
 
 HERE = Path(__file__).resolve().parent
@@ -98,7 +98,7 @@ class EvaluationServer(Fixtures):
         self.completion(payload, {"role": "assistant", "content": None, "tool_calls": calls}, "tool_calls")
 
 
-class EvaluationClient(HolmesClient):
+class EvaluationClient(RCAClient):
     """Judge model text independently of the adapter's generic manual-review fallback."""
 
     answer: str | None = None

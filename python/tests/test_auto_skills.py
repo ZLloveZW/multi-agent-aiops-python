@@ -6,7 +6,7 @@ import httpx
 import pytest
 from agents.rca_agent import verified_evidence
 from config.settings import Settings
-from core.holmes import Diagnosis, HolmesClient, InvestigationError
+from core.rca_client import Diagnosis, InvestigationError, RCAClient
 from core.skill_learning import SKILLS
 from integration import skill_store
 from integration.replay import example
@@ -200,7 +200,7 @@ async def test_opt_in_client_route():
         return httpx.Response(200, json=example())
 
     cfg = Settings(_env_file=None, holmes_url="http://fixture.invalid", auto_skills=True)
-    await HolmesClient(cfg, transport=httpx.MockTransport(handler)).investigate({})
+    await RCAClient(cfg, transport=httpx.MockTransport(handler)).investigate({})
 
 
 def test_auto_replay_matches_published_guides():

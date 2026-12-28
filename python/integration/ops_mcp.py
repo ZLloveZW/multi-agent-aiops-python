@@ -1,4 +1,4 @@
-"""Read-only, service-scoped MCP tools for HolmesGPT. Run in its isolated interpreter."""
+"""Read-only, service-scoped MCP tools for diagnosis. Run in its isolated interpreter."""
 
 import json
 import os

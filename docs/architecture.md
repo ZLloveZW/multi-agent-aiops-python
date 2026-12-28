@@ -33,10 +33,10 @@ flowchart TD
 | 工作 | 代码位置 |
 | --- | --- |
 | 监控投票、告警指纹、时间窗口和调用链聚合 | [监控 Agent](../python/agents/monitor_agent.py) |
-| 读取整组告警、拓扑 BFS 找出未告警的下游依赖、核验每条工具引用 | [诊断适配器](../python/agents/rca_agent.py) 与 [诊断请求与响应校验](../python/core/holmes.py) |
-| ReAct 式多轮调查与内置 Prometheus 工具 | [HolmesGPT 0.49.0 运行时](../third_party/holmesgpt/) · [上游版本](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d) · [Apache-2.0](../third_party/holmesgpt/LICENSE) |
-| 只读 MCP 工具及八个排障技能 | [MCP Server](../python/integration/ops_mcp.py) · [Skills](../python/skills/) · [加载入口](../python/integration/holmes_runtime.py) |
-| 诊断评测、LLM-as-a-Judge 与报告 | [项目场景及评测入口](../python/evaluation/) · [上游评测框架和完整用例库](../third_party/holmesgpt/tests/llm/) |
+| 读取整组告警、拓扑 BFS 找出未告警的下游依赖、核验每条工具引用 | [诊断适配器](../python/agents/rca_agent.py) 与 [诊断请求与响应校验](../python/core/rca_client.py) |
+| ReAct 式多轮调查与内置 Prometheus 工具 | [第三方推理引擎与版本说明](../third_party/rca-engine/) · [上游版本](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d) · [Apache-2.0](../third_party/rca-engine/LICENSE) |
+| 只读 MCP 工具及八个排障技能 | [MCP Server](../python/integration/ops_mcp.py) · [Skills](../python/skills/) · [加载入口](../python/integration/rca_runtime.py) |
+| 诊断评测、LLM-as-a-Judge 与报告 | [项目场景及评测入口](../python/evaluation/) · [上游评测框架和完整用例库](../third_party/rca-engine/tests/llm/) |
 | 根据核验结果制定 Playbook、评估风险、等待审批、执行与回滚 | [自愈 Agent](../python/agents/heal_agent.py) 与 [沙箱](../python/core/remediation.py) |
 
 ## 监控与关联

@@ -5,12 +5,11 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-
 from agents.rca_agent import verified_evidence
 from config.settings import Settings
-from core.holmes import Diagnosis, HolmesClient, InvestigationError
+from core.rca_client import Diagnosis, InvestigationError, RCAClient
 from integration import ops_mcp as ops
-from integration.holmes_runtime import configure_investigation
+from integration.rca_runtime import configure_investigation
 from integration.replay import example
 
 
@@ -141,7 +140,7 @@ async def test_evaluation_observer_drops_arguments_and_observations():
     observe = Mock()
     transport = httpx.MockTransport(lambda req: httpx.Response(200, json=payload))
     cfg = Settings(_env_file=None, holmes_url="http://fixture.invalid")
-    await HolmesClient(cfg, observe=observe, transport=transport).investigate({})
+    await RCAClient(cfg, observe=observe, transport=transport).investigate({})
     observe.assert_called_once_with(
         [
             {"name": "read_release_comparison", "success": True},
@@ -167,12 +166,12 @@ async def test_judge_gets_model_text_on_inconclusive_diagnosis(monkeypatch):
     )
     result["analysis"] = json.dumps(answer)
     transport = httpx.MockTransport(lambda _: httpx.Response(200, json=result))
-    original = HolmesClient.__init__
+    original = RCAClient.__init__
 
     def init(self, cfg, **kwargs):
         original(self, cfg, transport=transport, **kwargs)
 
-    monkeypatch.setattr(HolmesClient, "__init__", init)
+    monkeypatch.setattr(RCAClient, "__init__", init)
     cfg = Settings(_env_file=None, holmes_url="http://fixture.invalid")
     case = {
         "id": "inconclusive",

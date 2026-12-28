@@ -5,7 +5,7 @@ import math
 import re
 from collections import defaultdict
 
-from core.holmes import InvestigationError
+from core.rca_client import InvestigationError
 
 METRICS = {
     "cpu_usage_percent": ("cpu", 1),

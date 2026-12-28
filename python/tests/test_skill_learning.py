@@ -7,7 +7,7 @@ import pytest
 from agents.rca_agent import RCAAgent, verified_evidence
 from config.settings import Settings
 from core.event_bus import InMemoryEventBus
-from core.holmes import Diagnosis, HolmesClient, InvestigationError
+from core.rca_client import Diagnosis, InvestigationError, RCAClient
 from core.skill_learning import (
     CHECKS,
     SKILLS,
@@ -78,7 +78,7 @@ async def run_case(check, data, inbox):
         return httpx.Response(200, json=data)
 
     cfg = Settings(_env_file=None, holmes_url="http://fixture.invalid", skill_review_dir=inbox)
-    client = HolmesClient(cfg, transport=httpx.MockTransport(mock))
+    client = RCAClient(cfg, transport=httpx.MockTransport(mock))
     agent = RCAAgent(InMemoryEventBus(), config=cfg, client=client, skill_root=SEED)
     alert = AlertEvent(
         alert_name="test",

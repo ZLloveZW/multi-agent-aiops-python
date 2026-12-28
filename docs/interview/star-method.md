@@ -62,7 +62,7 @@ python run_three_agents.py --demo rollback
 >
 > **结果**　矛盾样本转入人工排查，没有生成扩容计划，副本数保持为 2。对照样本中两个版本的读数和结论一致，可以继续处置。这个检查有明确格式范围，仍然需要对复杂因果结论保持谨慎。
 
-参见[证据检查](../../python/core/evidence.py)和[冲突、对照及不同服务的测试](../../python/tests/test_holmes.py)。
+参见[证据检查](../../python/core/evidence.py)和[冲突、对照及不同服务的测试](../../python/tests/test_rca_client.py)。
 
 ## 常见追问
 

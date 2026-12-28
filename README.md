@@ -46,7 +46,7 @@ python run_three_agents.py --setup --demo approve
 python run_three_agents.py --setup
 ```
 
-这一步会安装并直接运行仓库内的诊断代码，通过本地工具查询模拟指标和日志，检查重启续批与重复审批。末尾出现 `integration passed 4 PromQL queries` 表示联调通过。再次运行可省略 `--setup`。
+这一步会安装并直接运行仓库内的诊断代码，通过本地工具查询模拟指标和日志，检查重启续批与重复审批。末尾出现 `integration passed 4 PromQL queries` 表示联调通过。再次运行可省略 `--setup`。从旧版升级时也请执行一次完整安装，刷新本地源码路径。
 
 ## 继续使用
 

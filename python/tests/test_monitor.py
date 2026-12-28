@@ -7,8 +7,8 @@ import pytest
 from agents.monitor_agent import series_key
 from config.settings import Settings
 from core.event_bus import InMemoryEventBus
-from core.holmes import HolmesClient
 from core.orchestrator import Orchestrator
+from core.rca_client import RCAClient
 from integration.replay import replay
 from models.time_series import EnsembleDetector
 
@@ -163,7 +163,7 @@ async def test_no_default_action_without_diagnosis(flow, metric, value, directio
         return httpx.Response(200, json={"analysis": json.dumps(report), "tool_calls": []})
 
     cfg = Settings(holmes_url="https://holmes.invalid")
-    flow.rca.client = HolmesClient(cfg, transport=httpx.MockTransport(inconclusive))
+    flow.rca.client = RCAClient(cfg, transport=httpx.MockTransport(inconclusive))
     for x in [40] * 20 + [value]:
         await sample(flow, "order-service", x, metric=metric)
     advance(flow, 61)

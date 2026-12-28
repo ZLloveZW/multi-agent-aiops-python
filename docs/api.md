@@ -2,7 +2,7 @@
 
 按[启动指南](diagnosis.md)配置模型、只读数据源和独立审批口令 `AIOPS_APPROVAL_TOKEN`，在仓库根目录执行 `python run_three_agents.py --serve`。访问 `GET /`，确认 `rca_transport` 为 `local`。只启动一个应用 worker，保持 SQLite 路径固定，重启后才能读取同一个检查点。
 
-如已有[外部诊断服务](holmesgpt.md)，可按兼容配置单独启动应用。两种方式使用相同的事件和审批接口。
+如已有[外部诊断服务](external-diagnosis.md)，可按兼容配置单独启动应用。两种方式使用相同的事件和审批接口。
 
 打开 [交互式 API 文档](http://127.0.0.1:8000/docs)。也可以用下面的 Python 客户端，输入启动服务时设置的口令。
 

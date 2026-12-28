@@ -1,4 +1,4 @@
-"""HolmesGPT 0.49 local library bridge and optional HTTP compatibility transport. No shell, model credentials, or actions are exposed as tools."""
+"""Local RCA client with an optional external HTTP transport. No shell, model credentials, or actions are exposed as tools."""
 
 import asyncio
 import json
@@ -89,7 +89,7 @@ def summarize_calls(calls):
     return summaries
 
 
-class HolmesClient:
+class RCAClient:
     MAX_BYTES = engine_channel.RESPONSE_LIMIT
 
     def __init__(self, config, *, transport=None, observe=None):

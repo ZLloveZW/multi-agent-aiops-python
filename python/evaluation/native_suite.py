@@ -11,7 +11,7 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
-UPSTREAM = HERE.parents[1] / "third_party" / "holmesgpt"
+UPSTREAM = HERE.parents[1] / "third_party" / "rca-engine"
 FIXTURES = UPSTREAM / "tests" / "llm" / "fixtures"
 REVISION = "9b3654e2c05f10637bf9bb7cee6883762ed59b8d"
 ORIGIN = f"https://raw.githubusercontent.com/HolmesGPT/holmesgpt/{REVISION}/tests/llm/fixtures/"

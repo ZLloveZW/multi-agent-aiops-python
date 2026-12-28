@@ -1,4 +1,4 @@
-"""Offline token counts for local Skill text only. Run with the Holmes interpreter."""
+"""Offline token counts for local Skill text only. Run with the RCA interpreter."""
 
 import hashlib
 import importlib.util

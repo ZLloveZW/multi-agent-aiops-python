@@ -12,8 +12,8 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 from config.settings import Settings
-from core.holmes import HolmesClient, InvestigationError
-from integration import engine_channel, holmes_runtime
+from core.rca_client import InvestigationError, RCAClient
+from integration import engine_channel, rca_runtime
 from integration.replay import example
 
 
@@ -41,7 +41,7 @@ async def test_local_transport_precedes_external_url(local, monkeypatch):
         return example()
 
     monkeypatch.setattr(engine_channel, "request", investigate)
-    report, calls = await HolmesClient(local).investigate({"service": "订单"})
+    report, calls = await RCAClient(local).investigate({"service": "订单"})
     assert local.rca_transport == "local"
     assert report.status == "confirmed"
     assert calls == example()["tool_calls"]
@@ -53,7 +53,7 @@ async def test_incomplete_channel_never_falls_back(local, field):
     setattr(local, field, None)
     assert local.rca_transport == "incomplete"
     with pytest.raises(InvestigationError, match="^local_diagnosis_unavailable$"):
-        await HolmesClient(local).investigate({})
+        await RCAClient(local).investigate({})
 
 
 @pytest.mark.asyncio
@@ -79,7 +79,7 @@ async def test_local_failure_is_terminal_and_sanitized(local, monkeypatch, resul
 
     monkeypatch.setattr(engine_channel, "request", investigate)
     with pytest.raises(InvestigationError) as failure:
-        await HolmesClient(local).investigate({})
+        await RCAClient(local).investigate({})
     assert str(failure.value) == reason
 
 
@@ -128,18 +128,18 @@ def test_authenticated_channel_rejects_wrong_key_and_recovers(tmp_path):
         with pytest.raises(ValueError, match="oversized"):
             engine_channel.request(address, token, {"ask": "a" * engine_channel.REQUEST_LIMIT}, 2)
     finally:
-        holmes_runtime.stop(worker)
+        rca_runtime.stop(worker)
 
 
 def test_launch_and_review_share_config_directory(monkeypatch, tmp_path):
     monkeypatch.delenv("AIOPS_RCA_CONFIG_DIR", raising=False)
     monkeypatch.setenv("HOLMES_CONFIGPATH_DIR", str(tmp_path / "legacy"))
-    assert holmes_runtime.config_directory() == tmp_path / "legacy"
+    assert rca_runtime.config_directory() == tmp_path / "legacy"
     monkeypatch.setenv("AIOPS_RCA_CONFIG_DIR", str(tmp_path))
-    assert holmes_runtime.config_directory() == tmp_path
+    assert rca_runtime.config_directory() == tmp_path
 
 
 def test_missing_source_prevents_worker_start(monkeypatch, tmp_path):
-    monkeypatch.setattr(holmes_runtime, "SOURCE", tmp_path)
-    with pytest.raises(FileNotFoundError), holmes_runtime.local_engine(sys.executable, tmp_path, {}):
+    monkeypatch.setattr(rca_runtime, "SOURCE", tmp_path)
+    with pytest.raises(FileNotFoundError), rca_runtime.local_engine(sys.executable, tmp_path, {}):
         pytest.fail("Unexpected ready state")

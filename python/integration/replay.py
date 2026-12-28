@@ -2,7 +2,7 @@
 
 import json
 
-from core.holmes import HolmesClient
+from core.rca_client import RCAClient
 
 OBSERVATION = "order-service release v3 increased CPU from 41 to 95, v2 canary stayed at 41"
 
@@ -28,7 +28,7 @@ def example():
     }
 
 
-class ReplayClient(HolmesClient):
+class ReplayClient(RCAClient):
     async def _exchange(self, payload):
         return example()
 
