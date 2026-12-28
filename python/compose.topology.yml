@@ -1,0 +1,14 @@
+services:
+  app:
+    environment:
+      AIOPS_STATE_DB: /data/topology.sqlite
+      AIOPS_SEED_DEMO: "false"
+      AIOPS_NEO4J_URI: bolt://neo4j:7687
+      AIOPS_NEO4J_USER: neo4j
+      AIOPS_NEO4J_PASSWORD: "${AIOPS_NEO4J_PASSWORD:?Set a local Neo4j password}"
+      AIOPS_NEO4J_PUBLISH: "true"
+      AIOPS_NEO4J_SCOPE: "${AIOPS_NEO4J_SCOPE:-sandbox}"
+      AIOPS_TOPOLOGY_DIR: /data/topology
+      OPS_CMDB_FILE: /data/topology/cmdb.json
+    volumes:
+      - ${AIOPS_CMDB_SOURCE:-./integration/cmdb.example.json}:/data/topology/cmdb.json:ro

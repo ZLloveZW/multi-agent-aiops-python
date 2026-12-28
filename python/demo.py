@@ -32,6 +32,7 @@ async def run(path, choice, *, live=False, config=None):
     async def feed(service, value):
         return await flow.run(
             metadata={
+                "replay": not live,
                 "metric_data": {
                     "metric_name": metric,
                     "value": value,
@@ -62,6 +63,8 @@ async def run(path, choice, *, live=False, config=None):
         print("预演", h.action_type, h.action_params)
         print("影响范围", h.impacted_services, round(h.blast_radius, 3))
         print("风险与审批", h.risk_score, h.heal_level.value, pending.status)
+        if choice == "pending":
+            return pending
         history = list(flow.monitor.history[series_key("order-service", metric, {})])
     finally:
         flow.close()

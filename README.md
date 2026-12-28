@@ -4,9 +4,21 @@
 
 网关连续两次告警，订单服务也出现 CPU 峰值。要重启网关，还是回退订单服务的版本？这个项目用一组可重复的故障演示，带你查看诊断证据、预计影响和修复结果。
 
-[快速运行](#快速运行) · [接入数据](docs/diagnosis.md) · [调用 API](docs/api.md) · [阅读架构](docs/architecture.md)
+[打开控制台](#打开控制台) · [快速运行](#快速运行) · [接入数据](docs/diagnosis.md) · [调用 API](docs/api.md) · [阅读架构](docs/architecture.md)
 
 > 默认演示使用模拟数据和脚本模型，无需 API 密钥或 Kubernetes 集群。所有修复都在本地 SQLite 沙箱中执行。
+
+## 打开控制台
+
+在仓库根目录启动应用和 Prometheus。
+
+```bash
+docker compose -f python/docker-compose.yml up --build -d
+```
+
+访问[本机控制台](http://127.0.0.1:8000/console/)，打开订单服务事件，查看告警、工具证据、影响范围和审批记录。首次启动会在新数据库中生成一条演示事件。启用审批、接入真实数据或不用 Docker 时，请看[部署指南](docs/deployment.md)。
+
+![订单服务故障的诊断证据与待审批方案](docs/images/console.png)
 
 ## 快速运行
 
@@ -53,5 +65,7 @@ python run_three_agents.py --setup
 - **接入自己的环境**　[配置模型和只读数据源](docs/diagnosis.md) · [提交指标和审批](docs/api.md) · [更新服务依赖和验证恢复](docs/operations.md)
 - **了解实现**　[三个 Agent 如何协作](docs/architecture.md) · [排障技能如何更新](docs/auto-skills.md)
 - **验证效果**　[复现评测与对照实验](docs/rca-evaluation.md) · [查看自动化测试](python/tests/)
+
+[项目路线图](docs/project-plan.md) · [Apache-2.0 许可](LICENSE)
 
 根因分析使用第三方开源推理引擎。组件来源、版本、许可与本项目的开发范围见[第三方组件说明](THIRD_PARTY_NOTICES.md)。

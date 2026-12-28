@@ -1,6 +1,6 @@
 """服务依赖拓扑。DEPENDS_ON 从调用方指向依赖；影响评估沿反向边遍历。"""
 import logging
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from typing import Any
 
 from core.clock import utcnow
@@ -173,11 +173,28 @@ class InMemoryKnowledgeGraph:
         affected = self.reachable(service, upstream=True)
         return len(affected) / len(self.services()) if affected else 1.0
 
+    def service_edges(self):
+        """Allowlist topology fields. Never expose arbitrary CMDB/Neo4j properties."""
+        services = self.services()
+        return [
+            {
+                "source": edge.source, "target": edge.target,
+                "origin": edge.properties.get("source", "demo"),
+                "state": edge.properties.get("state", "active"),
+                "first_seen": edge.properties.get("first_seen"),
+                "last_seen": edge.properties.get("last_seen"),
+            }
+            for edge in self._edges
+            if edge.rel_type == "DEPENDS_ON" and edge.source in services and edge.target in services
+        ]
+
     def get_topology_summary(self) -> dict[str, Any]:
         return {
             "total_nodes": len(self._nodes),
             "total_edges": len(self._edges),
-            "node_types": defaultdict(int),
+            "node_types": dict(Counter(n["type"] for n in self._nodes.values())),
+            "services": sorted(self.services()),
+            "dependencies": self.service_edges(),
             "nodes": list(self._nodes.keys()),
         }
 
@@ -210,7 +227,7 @@ class Neo4jKnowledgeGraph:
             for row in rows:
                 graph.add_node(row["service"], "service", row["props"])
                 for target in row["deps"]:
-                    graph.add_relationship(row["service"], target, "DEPENDS_ON")
+                    graph.add_relationship(row["service"], target, "DEPENDS_ON", {"source": "neo4j"})
         return graph
 
     def init_schema(self) -> None:

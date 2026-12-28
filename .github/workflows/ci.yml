@@ -1,0 +1,68 @@
+name: AIOps checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare tooling
+        run: python -m pip install ruff==0.12.12 playwright uv
+      - name: Static checks
+        run: |
+          ruff check --select E9,F63,F7,F82 python run_three_agents.py scripts
+          node --check python/api/console/console.js
+      - name: Run tests and offline replay
+        run: |
+          python run_three_agents.py --setup --demo approve
+          python/.venv/bin/python -m pytest -q
+      - name: Check console with Chromium
+        run: |
+          python -m playwright install --with-deps chromium
+          python scripts/check_console.py
+      - name: Run three agents with local model fixtures
+        run: python run_three_agents.py --setup
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate Compose and start the sandbox
+        working-directory: python
+        run: |
+          docker compose config --quiet
+          OPENAI_API_KEY=unused docker compose -f docker-compose.yml -f compose.rca.yml config --quiet
+          docker compose up --build -d --wait app prometheus
+          curl -fsS http://127.0.0.1:8000/console/ | grep 'AIOps'
+          curl -fsS http://127.0.0.1:8000/api/v1/incidents | grep 'pending_approval'
+      - name: Verify Prometheus and Neo4j with a disposable stack
+        working-directory: python
+        run: |
+          export AIOPS_NEO4J_PASSWORD="$(openssl rand -hex 18)"
+          export AIOPS_PROMETHEUS_METRICS='["up"]'
+          export AIOPS_MONITOR_CHECK_INTERVAL=10
+          docker compose --profile graph -f docker-compose.yml -f compose.topology.yml up -d --wait
+          docker compose exec -T app python - < ../scripts/check_stack.py
+      - name: Remove disposable stack
+        if: always()
+        working-directory: python
+        run: docker compose --profile graph down -v --remove-orphans

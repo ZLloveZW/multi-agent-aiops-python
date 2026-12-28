@@ -1,8 +1,9 @@
 """AIOps 多 Agent 系统全局配置"""
 
+import re
 from pathlib import Path
 
-from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -29,7 +30,19 @@ class Settings(BaseSettings):
     openai_base_url: str | None = None
 
     # Prometheus
-    prometheus_url: str = "http://localhost:9090"
+    prometheus_url: AnyHttpUrl = "http://localhost:9090"
+    prometheus_token: SecretStr | None = None
+    prometheus_metrics: list[str] = Field(default_factory=list, max_length=20)
+    monitor_check_interval: int = Field(30, ge=1, le=300)
+
+    @field_validator("prometheus_metrics")
+    @classmethod
+    def metric_names(cls, values):
+        if len(set(values)) != len(values) or any(
+            not re.fullmatch(r"[a-zA-Z_:][a-zA-Z0-9_:]{0,127}", value) for value in values
+        ):
+            raise ValueError("Use distinct Prometheus metric names")
+        return values
 
     # 本地进程通道由启动器临时分配。外部 HTTP 仅在独立部署时启用。
     rca_channel: str | None = None
@@ -56,7 +69,7 @@ class Settings(BaseSettings):
             return "incomplete"
         return "http" if self.holmes_url else "unconfigured"
 
-    @field_validator("holmes_url", "health_probe_url")
+    @field_validator("holmes_url", "health_probe_url", "prometheus_url")
     @classmethod
     def validate_url(cls, url):
         if url and (url.username or url.password or url.query or url.fragment):
@@ -64,11 +77,13 @@ class Settings(BaseSettings):
         return url
 
     # Agent 配置
-    monitor_check_interval: int = 30
     rca_max_depth: int = Field(5, ge=1, le=30)
     state_db: str = "aiops.sqlite"
     approval_token: SecretStr | None = None
+    seed_demo: bool = False
     use_neo4j: bool = False
+    neo4j_publish: bool = False
+    neo4j_scope: str = Field("sandbox", pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     topology_dir: Path | None = None
     topology_poll_seconds: int = Field(60, ge=1, le=3600)
     trace_ttl_hours: int = Field(24, ge=1, le=8760)
@@ -81,6 +96,17 @@ class Settings(BaseSettings):
     circuit_breaker_threshold: int = Field(5, ge=1)
     circuit_breaker_timeout: int = Field(60, ge=1)
     blast_radius_max_percent: float = Field(0.2, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def check_sources(self):
+        if self.neo4j_publish and self.topology_dir is None:
+            raise ValueError("Publishing requires a topology directory with cmdb.json")
+        if self.seed_demo and (
+            self.prometheus_metrics or self.topology_dir or self.use_neo4j
+            or self.rca_transport != "unconfigured" or self.health_probe_url
+        ):
+            raise ValueError("Disable AIOPS_SEED_DEMO before enabling external integrations")
+        return self
 
     model_config = {"env_prefix": "AIOPS_", "env_file": ".env"}
 

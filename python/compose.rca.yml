@@ -1,0 +1,15 @@
+services:
+  app:
+    build:
+      target: full
+    environment:
+      AIOPS_SEED_DEMO: "false"
+      AIOPS_STATE_DB: /data/live.sqlite
+      AIOPS_RCA_CONFIG_DIR: /home/aiops/diagnosis
+      OPENAI_API_KEY: "${OPENAI_API_KEY:?Set the model API key before enabling live RCA}"
+      OPS_PROMETHEUS_URL: "${OPS_PROMETHEUS_URL:-http://prometheus:9090}"
+      OPS_PROMETHEUS_TOKEN: "${OPS_PROMETHEUS_TOKEN:-}"
+      OPS_LOKI_URL: "${OPS_LOKI_URL:-}"
+      OPS_LOKI_TOKEN: "${OPS_LOKI_TOKEN:-}"
+    volumes:
+      - ${AIOPS_CONFIG_FILE:-./config/diagnosis.yml}:/home/aiops/diagnosis/config.yaml:ro

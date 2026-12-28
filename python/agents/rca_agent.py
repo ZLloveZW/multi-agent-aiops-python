@@ -8,7 +8,7 @@ from collections import Counter, deque
 from config.settings import settings
 from core.evidence import check_consistency
 from core.knowledge_graph import create_demo_knowledge_graph
-from core.rca_client import InvestigationError, RCAClient
+from core.rca_client import InvestigationError, RCAClient, summarize_calls
 from core.skill_learning import SKILLS, propose, stage
 from models.events import AgentType, IncidentState, RCAEvent
 
@@ -31,6 +31,7 @@ def alert_record(alert):
     return {
         "type": "metric_anomaly",
         "source": alert.source,
+        **({"observed_at": alert.metadata["observed_at"]} if "observed_at" in alert.metadata else {}),
         "service": alert.target_service,
         "name": alert.metric_name or alert.alert_name,
         "value": alert.metric_value,
@@ -177,11 +178,18 @@ class RCAAgent(BaseAgent):
             affected_services=services,
             evidence=observations,
             suggested_actions=[],
-            metadata={"backend": "holmesgpt", "status": "manual_review"},
+            metadata={
+                "backend": "holmesgpt", "status": "manual_review",
+                "candidates": [{"service": c["service"], "coverage": c["coverage"]} for c in candidates],
+            },
         )
         try:
             async with self.slots:
                 report, calls = await self.client.investigate(context)
+            event.metadata["tool_steps"] = [
+                {"name": item["name"][:128], "success": item["success"]}
+                for item in summarize_calls(calls)[:50] if item["name"]
+            ]
             if report.status != "confirmed":
                 raise InvestigationError("inconclusive")
             if report.target_service not in {x["service"] for x in candidates}:

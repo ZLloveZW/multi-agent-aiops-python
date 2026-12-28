@@ -194,7 +194,7 @@ class MonitorAgent(BaseAgent):
             alert_name="anomaly_" + metric,
             target_service=service,
             timestamp=received_at,
-            source="metrics",
+            source=data.get("source", "metrics"),
             metric_name=metric,
             metric_value=current,
             labels=labels,
@@ -203,6 +203,7 @@ class MonitorAgent(BaseAgent):
             votes={r.algorithm: r.is_anomaly for r in results},
             severity=Severity.CRITICAL if score > 5 else Severity.HIGH if score > 4 else Severity.MEDIUM,
             metadata={
+                **({"observed_at": data["observed_at"]} if "observed_at" in data else {}),
                 "direction": direction,
                 "peak": current,
                 "latest": current,
