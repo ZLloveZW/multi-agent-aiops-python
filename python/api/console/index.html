@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>事件中心 · AIOps</title>
+  <link href="console.css" rel="stylesheet">
+  <script defer src="console.js"></script>
+</head>
+<body>
+<header>
+  <div class="bar frame">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#45ddbf"/><path d="M4 17h6l4-9 5 16 4-10 2 3h3" fill="none" stroke="#112838" stroke-width="2.8" stroke-linejoin="round"/></svg>
+      AIOps
+    </div>
+    <nav aria-label="工作区">
+      <button data-page="cases" aria-current="page">事件中心</button>
+      <button data-page="map">服务拓扑</button>
+      <button data-page="review">待审批 <span id="badge">0</span></button>
+    </nav>
+    <span class="mode">SQLite 沙箱</span><a href="/docs">API 文档 ↗</a>
+  </div>
+</header>
+<main class="frame">
+  <div class="title">
+    <div><h1 id="heading">事件中心</h1><p id="summary">正在同步事件…</p></div>
+    <div class="tools"><small id="sync" aria-live="polite"></small><button id="refresh">↻　刷新</button></div>
+  </div>
+  <aside id="error" role="alert" hidden></aside>
+  <div id="work">
+    <section class="panel inbox" aria-label="事件列表">
+      <div class="filter">
+        <input type="search" id="query" aria-label="查找事件" placeholder="搜索服务、指标或事件 ID">
+        <select id="status" aria-label="按状态筛选"><option value="">全部状态</option></select>
+      </div>
+      <div id="list"></div>
+    </section>
+    <article id="detail" class="panel"></article>
+  </div>
+  <section id="map" class="panel" hidden>
+    <div class="map-head"><h2>调用关系</h2><label>当前服务　<select id="focus"></select></label></div>
+    <div id="graph"></div>
+    <div id="edges"></div>
+  </section>
+</main>
+<dialog id="decision" aria-labelledby="decision-title">
+  <form id="approval">
+    <h2 id="decision-title">审批变更</h2><p id="plan"></p>
+    <label>审批理由<textarea id="reason" required maxlength="512" rows="3" placeholder="写下已核对的证据和决定依据"></textarea></label>
+    <label>审批口令<input id="secret" type="password" required autocomplete="off"></label>
+    <p class="note">决定仅影响沙箱资源。口令只用于本次提交。</p>
+    <aside id="feedback" role="alert" hidden></aside>
+    <footer><button type="button" id="cancel">取消</button><button type="submit" id="confirm" class="primary">确认</button></footer>
+  </form>
+</dialog>
+</body>
+</html>

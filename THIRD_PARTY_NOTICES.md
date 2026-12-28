@@ -11,4 +11,4 @@
 
 ## 其他依赖
 
-应用依赖与版本见 [requirements-core.txt](python/requirements-core.txt)，评测依赖见 [evaluation/requirements.txt](python/evaluation/requirements.txt)。各组件遵循各自的许可证。本说明用于列明来源和使用范围，不对仓库中的其他代码授予许可。
+应用依赖与版本见 [requirements-core.txt](python/requirements-core.txt)，评测依赖见 [evaluation/requirements.txt](python/evaluation/requirements.txt)。各组件遵循各自的许可证。项目自有代码采用 [Apache License 2.0](LICENSE)。第三方材料保留原有署名、许可和适用条件。

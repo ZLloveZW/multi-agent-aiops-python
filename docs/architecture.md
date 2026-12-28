@@ -80,7 +80,7 @@ flowchart TD
 ## 执行边界
 
 - 默认 `AIOPS_STATE_DB=aiops.sqlite`。同一 SQLite 文件保存 LangGraph 检查点、事件审计、模拟资源、执行记录和熔断状态。审计是应用级记录，不能替代独立合规日志。
-- 仅沙箱可写。按事件 ID 和摘要防止重复执行。验证包含资源回读以及可选的[业务健康探针](operations.md)。探针在 SQLite 写事务内运行，应在本地快速完成。只有验证通过才进入 `resolved`。
+- 修复操作限于沙箱。按事件 ID 和摘要防止重复执行。验证包含资源回读以及可选的[业务健康探针](operations.md)。探针在 SQLite 写事务内运行，应在本地快速完成。只有验证通过才进入 `resolved`。
 - 验证失败且动作可逆时恢复原值并增加版本，状态为 `rolled_back`。重启实例不可逆，验证失败后记录 `verification_failed`，交给人工。拒绝、失效、熔断、预演失败均不算成功。
 - 同服务同动作连续失败 5 次，暂停 60 秒。冷却结束后在 SQLite 写事务内串行试探。成功清零，失败再次熔断。配置为 `AIOPS_CIRCUIT_BREAKER_THRESHOLD` 和 `AIOPS_CIRCUIT_BREAKER_TIMEOUT`。
-- API 默认只适合可信本地网络。审批使用共享值班口令，查询接口没有用户鉴权。未对接线上集群写入、持续拉取 Prometheus 或生产业务恢复率评估。
+- API 默认只适合可信本地网络。审批使用共享值班口令，查询接口没有用户鉴权。可按需启用 [Prometheus 定时采集](deployment.md)与[独立拓扑副本](operations.md#发布隔离的拓扑副本)。未对接线上集群写入或生产业务恢复率评估。

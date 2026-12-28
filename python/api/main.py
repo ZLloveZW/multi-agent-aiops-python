@@ -4,6 +4,7 @@ import asyncio
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from agents.heal_agent import ApprovalConflict
 from config.settings import settings
@@ -11,9 +12,14 @@ from core.clock import utcnow
 from core.event_bus import InMemoryEventBus
 from core.knowledge_graph import create_demo_knowledge_graph
 from core.orchestrator import Orchestrator
+from core.telemetry import Telemetry
 from core.topology import snapshot
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
+from fastapi.staticfiles import StaticFiles
+from integration.neo4j_mirror import publish
+from integration.prometheus_source import PrometheusSource
 from models.time_series import EnsembleDetector, generate_demo_metrics
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field, FiniteFloat, StrictBool, model_validator
 
 event_bus = InMemoryEventBus()
@@ -33,18 +39,29 @@ async def collect_due(flow, done):
                 logger.exception("failed to finalize alert window")
 
 
-async def refresh_topology(flow, done):
+async def refresh_topology(flow, done, telemetry):
     global knowledge_graph
     while not done.is_set():
-        try:
-            await asyncio.wait_for(done.wait(), timeout=settings.topology_poll_seconds)
-        except TimeoutError:
+        if settings.neo4j_publish:
             try:
-                graph = await asyncio.to_thread(snapshot, settings)
-                await flow.replace_topology(graph)
-                knowledge_graph = graph
-            except Exception:
-                logger.exception("Keeping the last valid topology after a refresh failure")
+                await asyncio.to_thread(publish, settings, knowledge_graph)
+                telemetry.success.labels("neo4j_publish").set_to_current_time()
+            except Exception as exc:
+                telemetry.errors.labels("neo4j_publish").inc()
+                logger.warning("Topology mirror failed (%s)", type(exc).__name__)
+        while not done.is_set():
+            try:
+                await asyncio.wait_for(done.wait(), timeout=settings.topology_poll_seconds)
+            except TimeoutError:
+                try:
+                    graph = await asyncio.to_thread(snapshot, settings)
+                    await flow.replace_topology(graph)
+                    knowledge_graph = graph
+                    telemetry.success.labels("topology_refresh").set_to_current_time()
+                    break
+                except Exception:
+                    telemetry.errors.labels("topology_refresh").inc()
+                    logger.exception("Keeping the last valid topology after a refresh failure")
 
 
 @asynccontextmanager
@@ -52,12 +69,21 @@ async def lifespan(app: FastAPI):
     global orchestrator, knowledge_graph
     dynamic = settings.use_neo4j or settings.topology_dir is not None
     knowledge_graph = await asyncio.to_thread(snapshot, settings) if dynamic else create_demo_knowledge_graph()
+    # An explicit sandbox can be seeded once. Never replace the live RCA client with a fixture.
+    if settings.seed_demo and not Path(settings.state_db).exists():
+        from demo import run
+        await run(Path(settings.state_db), "pending", config=settings)
     await event_bus.start()
     orchestrator = Orchestrator(event_bus, knowledge_graph, settings)
+    telemetry = app.state.telemetry = Telemetry(orchestrator)
     done = asyncio.Event()
     tasks = [asyncio.create_task(collect_due(orchestrator, done))]
     if dynamic:
-        tasks.append(asyncio.create_task(refresh_topology(orchestrator, done)))
+        telemetry.success.labels("topology_refresh").set_to_current_time()
+        tasks.append(asyncio.create_task(refresh_topology(orchestrator, done, telemetry)))
+    if settings.prometheus_metrics:
+        poller = PrometheusSource(settings, orchestrator, telemetry)
+        tasks.append(asyncio.create_task(poller.run(done)))
     try:
         yield
     finally:
@@ -67,7 +93,13 @@ async def lifespan(app: FastAPI):
         await event_bus.stop()
 
 
-app = FastAPI(title="AIOps", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="AIOps", version="2.1.0", lifespan=lifespan)
+app.mount("/console", StaticFiles(directory=Path(__file__).with_name("console"), html=True), name="console")
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics():
+    return Response(generate_latest(app.state.telemetry.registry), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
 
 class TriggerRequest(BaseModel, extra="forbid"):
@@ -103,8 +135,10 @@ def present(state):
     h, c, a = state.heal_event, state.change_event, state.alert_event
     return {
         "incident_id": state.incident_id,
+        "created_at": state.created_at,
         "status": state.status,
         "mode": "sandbox",
+        "replay": state.metadata.get("replay", False),
         "alert": (
             {
                 "name": a.alert_name,
@@ -142,6 +176,10 @@ async def root():
         "service": "Multi-Agent AIOps System",
         "version": app.version,
         "agents": ["monitor", "rca", "heal"],
+        "console": "/console/",
+        "approval_configured": bool(settings.approval_token),
+        "prometheus_polling": bool(settings.prometheus_metrics),
+        "neo4j_publishing": settings.neo4j_publish,
         "rca_backend": "holmesgpt",
         "rca_transport": settings.rca_transport,
         "holmes_configured": settings.rca_transport in ("local", "http"),

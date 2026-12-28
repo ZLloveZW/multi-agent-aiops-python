@@ -174,7 +174,7 @@ class TraceIndex:
 
 
 def snapshot(config, now=None):
-    """Only publish a fully assembled graph. Never modify the user's Neo4j database."""
+    """Only publish a fully assembled graph. The separate, optional publisher does not feed back into this read."""
     graph = InMemoryKnowledgeGraph()
     if config.use_neo4j:
         neo = Neo4jKnowledgeGraph(config.neo4j_uri, config.neo4j_user, config.neo4j_password)

@@ -1,6 +1,6 @@
 # 运行时拓扑和业务验证
 
-默认演示使用内置依赖图和临时资源。常驻 API 可以选择启用下面两项能力。所有变更仍只写入本地沙箱。
+默认演示使用内置依赖图和临时资源。常驻 API 可以选择启用下面两项能力。故障修复只操作本地沙箱。拓扑发布需要单独启用。
 
 ## 让三个 Agent 使用同一张依赖图
 
@@ -25,7 +25,7 @@ python run_three_agents.py --serve
 
 向目录写入 JSON 时先写临时文件，再在同一目录原子替换。每份输入最大 16 MiB。默认每 60 秒读取一次，可设置 `AIOPS_TOPOLOGY_POLL_SECONDS`。启动时显式配置的数据源必须可用。运行时读取或解析失败，会记录错误并继续使用上一份完整快照。这里读取文件，不提供 OTLP 网络接收器。
 
-同时启用 `AIOPS_USE_NEO4J=true` 时，程序先只读加载 Neo4j 中的服务和 `DEPENDS_ON` 关系，再合并文件数据。运行中不会向 Neo4j 写入。只使用 Neo4j 时不需要文件目录。`OPS_CMDB_FILE` 单独用于只读排障工具，不会自动启用拓扑更新。
+同时启用 `AIOPS_USE_NEO4J=true` 时，程序先只读加载 Neo4j 中的服务和 `DEPENDS_ON` 关系，再合并文件数据。该读取开关不会启用写入。只使用 Neo4j 时不需要文件目录。`OPS_CMDB_FILE` 单独用于只读排障工具，不会自动启用拓扑更新。
 
 ### 验证调用链增量更新
 
@@ -80,3 +80,19 @@ with (folder / "traces.json").open("x", encoding="utf-8") as out:
 示例时间只展示格式。探针必须返回当前采样时间，时间过早、晚于当前时钟、服务不符、无请求、超时或格式异常均视为失败。默认要求错误率不超过 1%，P99 不超过 500 毫秒。可用 `AIOPS_HEALTH_MAX_ERROR_RATE`、`AIOPS_HEALTH_MAX_P99_MS` 和 `AIOPS_HEALTH_TIMEOUT`（默认 2 秒）调整。
 
 失败时可逆动作恢复原值，不可逆动作转人工。探针在 SQLite 写事务内运行，应使用快速的本地接口。沙箱不会改变外部服务，探针读数也无法证明变化由这次处置引起。
+
+
+## 发布隔离的拓扑副本
+
+默认不向外部数据库写入。先设置非空的 `AIOPS_TOPOLOGY_DIR` 和可用的 `cmdb.json`。配置 `AIOPS_NEO4J_URI`、`AIOPS_NEO4J_USER` 和 `AIOPS_NEO4J_PASSWORD` 后，使用 `AIOPS_NEO4J_PUBLISH=true` 启用发布。一个 `AIOPS_NEO4J_SCOPE`（默认 `sandbox`）只使用一个写入进程。
+
+每次发布在同一事务中更新本作用域的 `AIOpsSnapshot`、`AIOpsService` 和 `AIOPS_DEPENDS_ON`。只保存服务名、边来源、状态及可用的首次和最近观测时间，不写入原始 Span、日志或任意 CMDB 属性。失效的边标记为不活跃，再次出现时恢复。只读库存查询仍使用 `Service` 和 `DEPENDS_ON`，不会把历史镜像当作新的依赖读回。发布失败不阻断内存图的使用，下次有效刷新会再试。
+
+在 Neo4j Browser 中核对当前有效依赖，可按自己的作用域修改查询。
+
+```cypher
+MATCH (a:AIOpsService {scope: 'sandbox'})-[r:AIOPS_DEPENDS_ON {active: true}]->(b:AIOpsService)
+RETURN a, r, b
+```
+
+[容器接入示例和监控指标](deployment.md)

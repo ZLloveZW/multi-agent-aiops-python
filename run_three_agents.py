@@ -33,7 +33,7 @@ def install(binary, *requirements):
     subprocess.run([*cmd, *requirements], cwd=ROOT, check=True)
 
 
-def run_api(port, auto_skills=False):
+def run_api(port, auto_skills=False, host="127.0.0.1"):
     config = config_directory()
     if not (config / "config.yaml").is_file():
         raise SystemExit(
@@ -74,7 +74,7 @@ def run_api(port, auto_skills=False):
                 "uvicorn",
                 "api.main:app",
                 "--host",
-                "127.0.0.1",
+                host,
                 "--port",
                 str(port),
                 "--workers",
@@ -128,6 +128,8 @@ def main():
     p.add_argument("--candidates", type=Path, help="Replay an existing review inbox against active Skills")
     p.add_argument("--scenarios", type=Path, help="Use custom synthetic Skill replay scenarios")
     p.add_argument("--report", type=Path, help="Save evaluation results as JSON")
+    p.add_argument("--host", default="127.0.0.1", choices=["127.0.0.1", "0.0.0.0"],
+                   help="Use 0.0.0.0 only inside an isolated container network")
     p.add_argument("--port", type=int, default=8000, help="AIOps API port in --serve mode")
     args = p.parse_args()
     if args.auto_skills and not args.serve:
@@ -185,7 +187,7 @@ def main():
             cmd.extend(["--report", str(args.report.absolute())])
         return subprocess.call(cmd, cwd=APP)
     if args.serve:
-        return run_api(args.port, args.auto_skills)
+        return run_api(args.port, args.auto_skills, args.host)
     print(
         "本地联调模式，使用本地诊断引擎、测试模型、只读 MCP、模拟指标与日志、CMDB 快照和 SQLite 沙箱。",
         flush=True,

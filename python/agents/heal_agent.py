@@ -232,7 +232,12 @@ class HealAgent(BaseAgent):
         with self._lock:
             return [
                 IncidentState.model_validate_json(r[0])
-                for r in self._db.execute("SELECT data FROM incidents ORDER BY rowid DESC LIMIT 50")
+                for r in self._db.execute("""
+                    SELECT data FROM incidents
+                    WHERE rowid IN (SELECT rowid FROM incidents ORDER BY rowid DESC LIMIT 50)
+                       OR json_extract(data, '$.status') = 'pending_approval'
+                    ORDER BY rowid DESC
+                """)
             ]
 
     def _run(self, incident, state=None, decision=None):

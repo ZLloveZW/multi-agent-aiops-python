@@ -1,5 +1,7 @@
 # 本地 API 与人工审批
 
+[控制台](http://127.0.0.1:8000/console/)通过同一组接口查看和审批事件。[运行指标](http://127.0.0.1:8000/metrics)使用 Prometheus 文本格式。接入步骤见[部署指南](deployment.md)。事件列表包含活跃事件、内存中保留的恢复事件、最近 50 条持久化记录和更早仍待审批的计划。
+
 按[启动指南](diagnosis.md)配置模型、只读数据源和独立审批口令 `AIOPS_APPROVAL_TOKEN`，在仓库根目录执行 `python run_three_agents.py --serve`。访问 `GET /`，确认 `rca_transport` 为 `local`。只启动一个应用 worker，保持 SQLite 路径固定，重启后才能读取同一个检查点。
 
 如已有[外部诊断服务](external-diagnosis.md)，可按兼容配置单独启动应用。两种方式使用相同的事件和审批接口。
