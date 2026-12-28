@@ -1,160 +1,68 @@
-# 从零开始：多 Agent AIOps 系统搭建指南
+# 01　第一次运行三 Agent
 
-> 本教程面向零基础的同学，一步一步带你理解和运行整个项目。
+[教程目录](README.md) · [下一篇　告警如何变成事件](02-event-driven.md)
 
-## 前置知识
+**目标**　让订单服务从 v3 回退到 v2，再用同一个案例复现拒绝和撤销。整个过程无需准备集群、模型密钥或外部数据库。
 
-你需要了解以下基础概念（不需要精通）：
-- HTTP API（GET / POST 请求）
-- 微服务架构（服务拆分、服务间调用）
-- 容器化（Docker 基本概念）
+## 1. 先跑一次批准流程
 
-## 第一步：理解问题
-
-### 传统运维的痛点
-
-想象你是一家电商公司的运维工程师：
-- 公司有 50+ 微服务在 Kubernetes 上运行
-- 每天收到 200+ 条告警，70% 是重复或误报
-- 一次故障从发现到修复平均 40 分钟
-- 凌晨 3 点接到电话，赶到电脑前先花 10 分钟搞清楚哪里出问题了
-
-### 我们的解决方案
-
-用四个 AI Agent 自动化这个过程：
-
-```
-告警来了 → Agent 1 判断是否真的异常
-         → Agent 2 分析根因在哪里
-         → Agent 3 找到修复方案并执行
-         → Agent 4 审批这个操作是否安全
-         → 修复完成，全程 5 分钟
-```
-
-## 第二步：项目结构理解
-
-```
-项目入口在哪？
-
-Python 版:  python/api/main.py        ← FastAPI 启动这里
-Java 版:    java/src/.../AiOpsApplication.java  ← Spring Boot 启动
-Go 版:      golang/cmd/server/main.go  ← Gin 启动
-
-核心 Agent 在哪？
-
-python/agents/monitor_agent.py   ← 监控告警
-python/agents/rca_agent.py       ← 根因分析
-python/agents/heal_agent.py      ← 故障自愈
-python/agents/change_agent.py    ← 变更审批
-
-编排器在哪？
-
-python/core/orchestrator.py      ← 控制 Agent 执行顺序
-```
-
-## 第三步：运行 Python 版
-
-### 方式一：最简运行（不需要 Docker）
+在包含 [run_three_agents.py](../../run_three_agents.py) 的仓库根目录打开终端。建议使用 Python 3.12。若系统命令是 `python3.12` 或 Windows 的 `py -3.12`，将命令开头的 `python` 换成对应写法。
 
 ```bash
-cd python
-pip install fastapi uvicorn pydantic pydantic-settings numpy scikit-learn structlog
-
-# 启动服务
-python -m uvicorn api.main:app --reload --port 8000
+python --version
+python run_three_agents.py --setup --demo approve
 ```
 
-### 方式二：完整运行（含 Kafka + Neo4j）
+`--setup` 首次联网安装[应用依赖](../../python/requirements-core.txt)，创建或更新 `python/.venv`。`--demo approve` 使用预录的诊断响应，并模拟一次人工同意。执行结束后进程自动退出。
+
+在输出里找这几行。风险分随 UTC 小时变化，这里只摘录固定部分。
+
+```text
+首发服务 api-gateway
+诊断 订单服务 v3 发布后 CPU 升高，v2 对照实例保持正常
+影响范围 ['api-gateway', 'order-service'] 0.182
+回放修复后 CPU 样本 [40, 42, 41]
+审批后状态 resolved
+当前沙箱版本 2
+```
+
+## 2. 对照输入和输出
+
+| 观察位置 | 发生的事 | 在代码中查看 |
+| --- | --- | --- |
+| 首发服务 | 网关连续异常两次，订单服务异常一次。两条告警记录共用一个事件 ID | [监控与聚合](../../python/agents/monitor_agent.py) |
+| 诊断 | 演示响应提供订单服务两个版本的 CPU 对照。首发服务和建议修复的服务可以不同 | [离线响应](../../python/integration/replay.py) |
+| 预演 | `rollback` 预计把 `release` 从 3 改到 2，影响订单服务和调用它的网关 | [修复策略](../../python/agents/heal_policy.py) |
+| 审批 | 程序保存计划，关闭原编排器，用同一数据库重建工作流，再提交批准决定 | [演示脚本](../../python/demo.py) |
+| 验证 | 用原来的正常历史判断三次回放读数。全部正常后才得到 `resolved` | [沙箱执行器](../../python/core/remediation.py) |
+
+预热和聚合使用测试时钟推进，演示无需等待一个真实的 60 秒窗口。运行耗时不能用来推算生产故障的平均恢复时间。
+
+## 3. 换一个决定
 
 ```bash
-cd python
-pip install -r requirements.txt
-docker-compose up -d    # 启动 Kafka, Neo4j, Prometheus, Grafana
-python -m uvicorn api.main:app --reload --port 8000
+python run_three_agents.py --demo reject
+python run_three_agents.py --demo rollback
 ```
 
-### 测试一下
+| 参数 | 执行轨迹 | 最终状态 | 最终版本 |
+| --- | --- | --- | --- |
+| `approve` | 批准后回到 v2，复测正常 | `resolved` | 2 |
+| `reject` | 拒绝计划，资源从未改变 | `rejected` | 3 |
+| `rollback` | 批准后回到 v2，复测仍为 94、95、98，撤销本次操作 | `rolled_back` | 3 |
 
-```bash
-# 触发一次故障处理
-curl -X POST http://localhost:8000/api/v1/incidents/trigger
+**容易混淆的地方**　这里有两次不同的「回退」。Playbook 中的 `rollback` 是计划内修复，试图用 v2 解决问题。演示参数 `--demo rollback` 则故意让验证失败，把资源从 v2 恢复到操作前的 v3。虽然最后都可能看到 v3，拒绝和执行失败的审计记录不同。
 
-# 查看结果
-curl http://localhost:8000/api/v1/incidents
+每次演示都使用新的临时数据库。要在终端以外查看同一事件，请使用[常驻 API](05-deploy.md)。
 
-# 运行异常检测 Demo
-curl http://localhost:8000/api/v1/anomaly/demo
+## 4. 选择下一种运行方式
 
-# 查看服务拓扑
-curl http://localhost:8000/api/v1/topology
-```
+| 想验证什么 | 命令 | 依赖与范围 |
+| --- | --- | --- |
+| 聚合、审批和验证分支 | `python run_three_agents.py --demo approve` | 只需应用环境，诊断响应预录 |
+| 诊断引擎能否实际发起工具调用 | `python run_three_agents.py --setup` | 额外创建 `python/.venv-holmes`，脚本模型查询本机模拟数据源 |
+| 接入自己的模型和数据 | `python run_three_agents.py --serve` | 完成完整安装和[模型配置](../holmesgpt.md)后运行，外部模型可能收费，执行仍限沙箱 |
 
-## 第四步：运行 Demo 演示
+完整联调成功时，最后会出现 `integration passed 4 PromQL queries`。这是四条联调路径的检查结果。模型质量需要另做[独立评测](../rca-evaluation.md)。
 
-```bash
-# 直接运行 Orchestrator 的 demo 模式
-cd python
-python -c "import asyncio; from core.orchestrator import run_demo; asyncio.run(run_demo())"
-```
-
-这会模拟一次完整的故障处理流程，输出类似：
-
-```
-============================================================
-  故障处理结果
-============================================================
-  事件 ID:    abc-123-def
-  状态:       resolved
-
-  [告警]
-    名称:     high_cpu_usage
-    严重度:   high
-    服务:     order-service
-
-  [根因分析]
-    根因:     近期代码部署引入性能退化
-    置信度:   0.54
-    建议动作: rollback, profiling
-
-  [自愈]
-    操作:     rollback
-    级别:     L1
-    爆炸半径: 0.15
-
-  [审批]
-    状态:     approved
-    风险分:   0.158
-    审批人:   oncall-engineer
-============================================================
-```
-
-## 第五步：理解代码执行流程
-
-```
-1. Orchestrator.run() 被调用
-2. MonitorAgent.process()
-   → 检测指标异常（Demo 模式生成模拟告警）
-   → 生成 AlertEvent: CPU 95.3% > 80%
-3. 条件检查：alert_event != None → 执行 RCA
-4. RCAAgent.process()
-   → 追踪依赖链：order-service → payment/inventory/user
-   → 发现近期变更：deploy v2.3.1
-   → 贝叶斯推理：P(deploy|anomaly) = 0.54
-   → 建议动作：rollback
-5. 条件检查：confidence 0.54 >= 0.3 → 执行 Heal
-6. HealAgent.process()
-   → 匹配 Playbook：rollback (L1)
-   → dry-run 验证命令
-   → 生成修复方案
-7. ChangeAgent.process()
-   → 风险评分：0.158
-   → L1 + risk <= 0.5 → oncall 自动审批
-   → 状态变为 resolved
-```
-
-## 下一步
-
-- [02-event-driven.md](02-event-driven.md) — 深入理解事件驱动架构
-- [03-agent-design.md](03-agent-design.md) — Agent 设计模式详解
-- [04-knowledge-graph.md](04-knowledge-graph.md) — 知识图谱详解
-- [05-deploy.md](05-deploy.md) — 生产部署指南
+**练习**　运行 `reject` 后，为什么看不到 CPU 复测样本？在 [demo.py](../../python/demo.py) 中找到 `replay_probe`，再到[自愈节点](../../python/agents/heal_agent.py)查看拒绝后的路由。
