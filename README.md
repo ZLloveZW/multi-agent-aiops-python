@@ -4,7 +4,7 @@
 
 网关连续两次告警，订单服务也出现 CPU 峰值。要重启网关，还是回退订单服务的版本？这个项目用一组可重复的故障演示，带你查看诊断证据、预计影响和修复结果。
 
-[快速运行](#快速运行) · [接入数据](docs/holmesgpt.md) · [调用 API](docs/api.md) · [阅读架构](docs/architecture.md)
+[快速运行](#快速运行) · [接入数据](docs/diagnosis.md) · [调用 API](docs/api.md) · [阅读架构](docs/architecture.md)
 
 > 默认演示使用模拟数据和脚本模型，无需 API 密钥或 Kubernetes 集群。所有修复都在本地 SQLite 沙箱中执行。
 
@@ -46,11 +46,11 @@ python run_three_agents.py --setup --demo approve
 python run_three_agents.py --setup
 ```
 
-这一步会额外安装诊断引擎，实际调用本地工具查询模拟指标和日志，并检查重启续批与重复审批。末尾出现 `integration passed 4 PromQL queries` 表示联调通过。再次运行可省略 `--setup`。
+这一步会安装并直接运行仓库内的诊断代码，通过本地工具查询模拟指标和日志，检查重启续批与重复审批。末尾出现 `integration passed 4 PromQL queries` 表示联调通过。再次运行可省略 `--setup`。
 
 ## 继续使用
 
-- **接入自己的环境**　[配置模型和只读数据源](docs/holmesgpt.md) · [提交指标和审批](docs/api.md) · [更新服务依赖和验证恢复](docs/operations.md)
+- **接入自己的环境**　[配置模型和只读数据源](docs/diagnosis.md) · [提交指标和审批](docs/api.md) · [更新服务依赖和验证恢复](docs/operations.md)
 - **了解实现**　[三个 Agent 如何协作](docs/architecture.md) · [排障技能如何更新](docs/auto-skills.md)
 - **验证效果**　[复现评测与对照实验](docs/rca-evaluation.md) · [查看自动化测试](python/tests/)
 

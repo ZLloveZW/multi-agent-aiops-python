@@ -2,13 +2,13 @@
 
 ## 跟踪一次排查
 
-[诊断适配器](../python/agents/rca_agent.py) 将同一事件的告警、动态基线和候选服务交给 HolmesGPT。[上游多轮工具调用循环](../third_party/holmesgpt/holmes/core/tool_calling_llm.py) 支持 ReAct 式排查。模型每轮可以请求一个或多个工具，根据返回的观测决定继续取证或输出诊断。线上调用顺序由模型决定。
+[诊断适配器](../python/agents/rca_agent.py) 将同一事件的告警、动态基线和候选服务交给[本地诊断进程](../python/integration/native_engine.py)。[上游多轮工具调用循环](../third_party/holmesgpt/holmes/core/tool_calling_llm.py) 支持 ReAct 式排查。模型每轮可以请求一个或多个工具，根据返回的观测决定继续取证或输出诊断。线上调用顺序由模型决定。
 
 以订单服务 CPU 升高为例，本地联调按以下顺序检查实际调用。
 
 1. 模型先看到技能目录，通过 `fetch_skill` 读取 [cpu-saturation](../python/skills/cpu-saturation/SKILL.md) 正文。
 2. 通过 MCP 查发布版本、CPU 和重试日志，同时用内置 PromQL 工具对照两个版本。模拟数据中 v3 的 CPU 为 95%，v2 为 41%，日志显示请求量稳定且 v3 出现重试循环。
-3. HolmesGPT 返回结构化根因、目标、工具调用 ID、原文引用、置信度和建议动作。适配器逐条核对证据，检查服务范围、置信度和动作白名单。技能正文、任务清单、CMDB 快照均不能当作处置证据。引用核验只能确认出处，因果关系还需要结合具体观测判断。
+3. 诊断进程返回结构化根因、目标、工具调用 ID、原文引用、置信度和建议动作。适配器逐条核对证据，检查服务范围、置信度和动作白名单。技能正文、任务清单、CMDB 快照均不能当作处置证据。引用核验只能确认出处，因果关系还需要结合具体观测判断。
 4. 通过核验才交给自愈 Agent 制定计划。证据不足转人工。风险评估、预演、审批和回滚详见[架构说明](architecture.md)。
 
 | 项目技能 | 关键判断 |
@@ -26,7 +26,7 @@
 
 ## 给常驻服务接入只读数据源
 
-按[启动指南](holmesgpt.md)准备模型及审批口令。在启动 `--serve` 的终端配置下列环境变量。内置服务注册八个自定义技能，并按已配置的数据源注册 [stdio MCP Server](../python/integration/ops_mcp.py)。仅配置一个数据源时，只会启用对应的 MCP 工具。外部独立部署的 HolmesGPT 需自行注册技能和 MCP Server。
+按[启动指南](diagnosis.md)准备模型及审批口令。在启动 `--serve` 的终端配置下列环境变量。本地诊断进程注册八个自定义技能，并按已配置的数据源注册 [stdio MCP Server](../python/integration/ops_mcp.py)。仅配置一个数据源时，只会启用对应的 MCP 工具。独立部署的诊断服务 需自行注册技能和 MCP Server。
 
 | 启动环境变量 | MCP 工具 | 数据约定 |
 | --- | --- | --- |
@@ -36,7 +36,7 @@
 
 `OPS_PROMETHEUS_TOKEN` 和 `OPS_LOKI_TOKEN` 可选，需为对应数据源的只读 Bearer 令牌。请使用受信任的 HTTPS 服务，在数据源侧限制权限并清理敏感日志。工具会截断日志并遮盖部分常见密钥，无法识别所有敏感信息。CMDB 快照提供排查背景，不会自动改写服务拓扑。启动脚本从当前进程读取这些变量，不能只写入 AIOps 的 `python/.env`。
 
-以下示例假设本机已有兼容数据源，应替换为自己的地址和快照。只需要 MCP 时，请将 HolmesGPT 配置中整个 `toolsets` 段替换为 `toolsets: {}`。配置样例中另行启用的原生 PromQL 工具支持自由查询，MCP 的指标白名单仅对 `ops_metric` 生效。
+以下示例假设本机已有兼容数据源，应替换为自己的地址和快照。只需要 MCP 时，请将模型配置中整个 `toolsets` 段替换为 `toolsets: {}`。配置样例中另行启用的原生 PromQL 工具支持自由查询，MCP 的指标白名单仅对 `ops_metric` 生效。
 
 ```bash
 export OPS_PROMETHEUS_URL=http://127.0.0.1:9090
@@ -54,7 +54,7 @@ python run_three_agents.py --setup --eval --report rca-local.json
 python run_three_agents.py
 ```
 
-第一条命令只评测诊断阶段。它启动本地 HolmesGPT、MCP 和合成数据接口。[六个场景](../python/evaluation/cases.json) 覆盖五种故障和一例证据不足。脚本模型按预设场景请求技能、调用工具、给出建议。程序核验实际返回的工具结果、技能和处置分支，另用一对预设 A/B 响应验证[原生评分器](../third_party/holmesgpt/tests/llm/utils/classifiers.py)的通过和失败路径。全程不需要 API 密钥。第二条命令单独验证从监控到沙箱自愈的批准、拒绝、验证失败回滚和重启续批。
+第一条命令只评测诊断阶段。它启动本地诊断进程、MCP 和合成数据接口。[六个场景](../python/evaluation/cases.json) 覆盖五种故障和一例证据不足。脚本模型按预设场景请求技能、调用工具、给出建议。程序核验实际返回的工具结果、技能和处置分支，另用一对预设 A/B 响应验证[原生评分器](../third_party/holmesgpt/tests/llm/utils/classifiers.py)的通过和失败路径。全程不需要 API 密钥。第二条命令单独验证从监控到沙箱自愈的批准、拒绝、验证失败回滚和重启续批。
 
 ### 对照组
 
@@ -88,7 +88,7 @@ python run_three_agents.py --eval --live --report rca-live.json
 
 ## 项目评测用例库
 
-项目集成了 [HolmesGPT 0.49.0 原生套件](../third_party/holmesgpt/tests/llm/)中的全部 307 个 `test_case.yaml`，沿用上游评分器及资源配置。项目自建的 [6 个合成场景](../python/evaluation/cases.json)走三 Agent 系统中的 RCA 适配器，单独统计。原生套件直接测 HolmesGPT，无法单独验证本项目新增的拓扑排序或处置策略。
+项目集成了 [HolmesGPT 0.49.0 原生套件](../third_party/holmesgpt/tests/llm/)中的全部 307 个 `test_case.yaml`，沿用上游评分器及资源配置。项目自建的 [6 个合成场景](../python/evaluation/cases.json)走三 Agent 系统中的 RCA 适配器，单独统计。原生套件直接测上游引擎，无法单独验证本项目新增的拓扑排序或处置策略。
 
 | 类别 | 用例定义数 | 本地默认配置下 pytest 收集数 |
 | --- | ---: | ---: |

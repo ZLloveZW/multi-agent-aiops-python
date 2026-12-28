@@ -143,7 +143,8 @@ async def root():
         "version": app.version,
         "agents": ["monitor", "rca", "heal"],
         "rca_backend": "holmesgpt",
-        "holmes_configured": bool(settings.holmes_url),
+        "rca_transport": settings.rca_transport,
+        "holmes_configured": settings.rca_transport in ("local", "http"),
         "mode": "sandbox",
         "status": "running",
     }

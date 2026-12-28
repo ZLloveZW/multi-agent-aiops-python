@@ -224,14 +224,13 @@ async def evaluate_group(args, include_skills):
             handler=EvaluationServer,
             skill_root=None if include_skills else empty,
             live_model=("openai/" + model_name if model_name else None),
-        ) as (url, key, model):
+        ) as (connection, model):
             model.live = args.live
             model.include_skills = include_skills
             model.probes = []
             cfg = Settings(
                 _env_file=None,
-                holmes_url=url,
-                holmes_api_key=key,
+                **connection,
                 holmes_model=None,
                 auto_skills=False,
                 skill_review_dir=None,

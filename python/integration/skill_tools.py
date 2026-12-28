@@ -102,9 +102,43 @@ def bind(session):
     return [view, manage]
 
 
+def make_store(seeds, overlay, *, fixture=False):
+    return SkillStore(seeds, overlay) if fixture else ReviewStore(seeds, overlay)
+
+
+def bind_session(base, session):
+    executor = base.tool_executor.clone_with_extra_tools(bind(session))
+    # Keep the shared executor intact. Persistent guides cannot expand the available actions.
+    allowed = {
+        "skill_view",
+        "skill_manage",
+        "fetch_skill",
+        "TodoWrite",
+        "ops_metric",
+        "ops_logs",
+        "ops_cmdb",
+        "execute_prometheus_instant_query",
+        "execute_prometheus_range_query",
+    }
+    executor.tools_by_name = {k: v for k, v in executor.tools_by_name.items() if k in allowed}
+    return base.with_executor(executor)
+
+
+def include_index(messages, session):
+    # Explicit system placement also works with upstream templates that render catalogs in user text.
+    instructions = RULES + session.index()
+    system = messages[0]
+    if system["role"] != "system":
+        raise RuntimeError("Expected a Holmes system message")
+    if isinstance(system["content"], list):
+        system["content"].append({"type": "text", "text": instructions})
+    else:
+        system["content"] += "\n" + instructions
+
+
 def register(server, seeds: Path, overlay: Path, *, fixture=False):
     """Use the host's API-key middleware and model configuration. Leave /api/chat unchanged."""
-    store = SkillStore(seeds, overlay) if fixture else ReviewStore(seeds, overlay)
+    store = make_store(seeds, overlay, fixture=fixture)
 
     @server.app.post("/api/skill-chat")
     def investigate(chat: server.ChatRequest):
@@ -124,21 +158,7 @@ def register(server, seeds: Path, overlay: Path, *, fixture=False):
                 tracer=server.server_tracer,
                 tool_results_dir=work,
             )
-            executor = base.tool_executor.clone_with_extra_tools(bind(session))
-            # Keep the shared executor intact. Persistent guides cannot expand the available actions.
-            allowed = {
-                "skill_view",
-                "skill_manage",
-                "fetch_skill",
-                "TodoWrite",
-                "ops_metric",
-                "ops_logs",
-                "ops_cmdb",
-                "execute_prometheus_instant_query",
-                "execute_prometheus_range_query",
-            }
-            executor.tools_by_name = {k: v for k, v in executor.tools_by_name.items() if k in allowed}
-            ai = base.with_executor(executor)
+            ai = bind_session(base, session)
             messages = server.build_chat_messages(
                 chat.ask,
                 None,
@@ -148,15 +168,7 @@ def register(server, seeds: Path, overlay: Path, *, fixture=False):
                 additional_system_prompt=chat.additional_system_prompt,
                 skills=upstream,
             )
-            # Explicit system placement also works with upstream templates that render catalogs in user text.
-            instructions = RULES + session.index()
-            system = messages[0]
-            if system["role"] != "system":
-                raise RuntimeError("Expected a Holmes system message")
-            if isinstance(system["content"], list):
-                system["content"].append({"type": "text", "text": instructions})
-            else:
-                system["content"] += "\n" + instructions
+            include_index(messages, session)
             result = ai.call(messages=messages, response_format=chat.response_format)
             return server.ChatResponse(
                 analysis=result.result,

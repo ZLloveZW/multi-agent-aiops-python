@@ -215,11 +215,10 @@ def build_candidates(paths, baseline, target):
     return changes
 
 
-def local_agent(url, key, root, inbox=None, *, auto=False):
+def local_agent(connection, root, inbox=None, *, auto=False):
     cfg = Settings(
         _env_file=None,
-        holmes_url=url,
-        holmes_api_key=key,
+        **connection,
         holmes_model=None,
         skill_review_dir=inbox,
         auto_skills=auto,
@@ -237,8 +236,8 @@ async def experiment(binary, work, proposals=None, scenarios=SCENARIOS):
     baseline = SKILLS if proposals else SEED
     if proposals is None:
         proposals = work / "review"
-        with server(binary, None, work, handler=SyntheticModel, skill_root=baseline) as (url, key, model):
-            agent = local_agent(url, key, baseline, proposals)
+        with server(binary, None, work, handler=SyntheticModel, skill_root=baseline) as (connection, model):
+            agent = local_agent(connection, baseline, proposals)
             for case in cases:
                 candidate, _, _ = await investigate(agent, model, case, "learn")
                 if not candidate:
@@ -248,8 +247,8 @@ async def experiment(binary, work, proposals=None, scenarios=SCENARIOS):
     changes = build_candidates(sorted(proposals.glob("*.json")), baseline, target)
     before, after = catalog(baseline), catalog(target)
     results = []
-    with server(binary, None, work, handler=SyntheticModel, skill_root=target) as (url, key, model):
-        agent = local_agent(url, key, target)
+    with server(binary, None, work, handler=SyntheticModel, skill_root=target) as (connection, model):
+        agent = local_agent(connection, target)
         for name, check in sorted(changes.items()):
             case = by_trigger.get(check.trigger_metric)
             if not case or case["signal"] != check.check_metric:

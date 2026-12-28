@@ -1,13 +1,15 @@
-"""HolmesGPT 0.49 HTTP transport. No shell, model credentials, or actions are exposed as tools."""
+"""HolmesGPT 0.49 local library bridge and optional HTTP compatibility transport. No shell, model credentials, or actions are exposed as tools."""
 
 import asyncio
 import json
+from multiprocessing import AuthenticationError
 from typing import Literal
 
 import httpx
+from agents.heal_policy import REMEDIATION_PLAYBOOKS
+from integration import engine_channel
 from pydantic import BaseModel, ConfigDict, Field
 
-from agents.heal_policy import REMEDIATION_PLAYBOOKS
 from core.skill_learning import REFLECTION, suggestion_tool
 
 
@@ -76,22 +78,52 @@ def summarize_calls(calls):
         params = result.get("params")
         if name == "fetch_skill" and isinstance(params, dict) and isinstance(params.get("skill_id"), str):
             summary["skill"] = params["skill_id"]
-        if name == "skill_view" and isinstance(params, dict) and not params.get("resource"):
-            if isinstance(params.get("name"), str):
-                summary["skill"] = params["name"]
+        if (
+            name == "skill_view"
+            and isinstance(params, dict)
+            and not params.get("resource")
+            and isinstance(params.get("name"), str)
+        ):
+            summary["skill"] = params["name"]
         summaries.append(summary)
     return summaries
 
 
 class HolmesClient:
-    MAX_BYTES = 8 * 1024 * 1024
+    MAX_BYTES = engine_channel.RESPONSE_LIMIT
 
     def __init__(self, config, *, transport=None, observe=None):
         self.config = config
         self.transport = transport
         self.observe = observe
 
-    async def investigate(self, context):
+    async def _exchange(self, payload):
+        cfg = self.config
+        if cfg.rca_transport == "incomplete":
+            raise InvestigationError("local_diagnosis_unavailable")
+        if cfg.rca_transport == "local":
+            try:
+                data = await asyncio.to_thread(
+                    engine_channel.request,
+                    cfg.rca_channel,
+                    cfg.rca_channel_key.get_secret_value(),
+                    payload,
+                    cfg.holmes_timeout,
+                )
+            except TimeoutError:
+                raise
+            except (AuthenticationError, EOFError, OSError) as exc:
+                raise InvestigationError("local_diagnosis_unavailable") from exc
+            if isinstance(data, dict) and "channel_error" in data:
+                error = data["channel_error"]
+                if error not in ("response_too_large", "local_diagnosis_busy"):
+                    error = "local_diagnosis_failed"
+                raise InvestigationError(error)
+            return data
+        return await self._external_request(payload)
+
+    async def _external_request(self, payload):
+        """Compatibility mode for an explicitly configured independent service."""
         cfg = self.config
         if not cfg.holmes_url:
             raise InvestigationError("holmes_not_configured")
@@ -100,6 +132,25 @@ class HolmesClient:
         headers = {}
         if cfg.holmes_api_key:
             headers["X-API-Key"] = cfg.holmes_api_key.get_secret_value()
+        async with (
+            httpx.AsyncClient(
+                timeout=cfg.holmes_timeout,
+                trust_env=False,
+                follow_redirects=False,
+                transport=self.transport,
+            ) as client,
+            client.stream("POST", url, headers=headers, json=payload) as response,
+        ):
+            response.raise_for_status()
+            buf = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(buf) + len(chunk) > self.MAX_BYTES:
+                    raise InvestigationError("response_too_large")
+                buf.extend(chunk)
+        return json.loads(buf)
+
+    async def investigate(self, context):
+        cfg = self.config
         ask = json.dumps(context, ensure_ascii=False, sort_keys=True, allow_nan=False)
         if len(ask.encode()) > 64000:
             raise InvestigationError("context_too_large")
@@ -120,23 +171,8 @@ class HolmesClient:
         if cfg.holmes_model:
             payload["model"] = cfg.holmes_model
         try:
-            async with (
-                asyncio.timeout(cfg.holmes_timeout),
-                httpx.AsyncClient(
-                    timeout=cfg.holmes_timeout,
-                    trust_env=False,
-                    follow_redirects=False,
-                    transport=self.transport,
-                ) as client,
-                client.stream("POST", url, headers=headers, json=payload) as response,
-            ):
-                response.raise_for_status()
-                buf = bytearray()
-                async for chunk in response.aiter_bytes():
-                    if len(buf) + len(chunk) > self.MAX_BYTES:
-                        raise InvestigationError("response_too_large")
-                    buf.extend(chunk)
-            data = json.loads(buf)
+            async with asyncio.timeout(cfg.holmes_timeout):
+                data = await self._exchange(payload)
             if not isinstance(data, dict) or not isinstance(data.get("analysis"), str):
                 raise InvestigationError("invalid_response")
             if self.observe:

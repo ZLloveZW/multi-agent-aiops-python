@@ -4,7 +4,7 @@
 
 ## 让三个 Agent 使用同一张依赖图
 
-服务名需要和指标中的 `target_service` 一致。一个实例仅处理一个环境，跨环境同名服务应分开部署。以下示例在仓库根目录执行，并假设已按[启动指南](holmesgpt.md)配置诊断服务。
+服务名需要和指标中的 `target_service` 一致。一个实例仅处理一个环境，跨环境同名服务应分开部署。以下示例在仓库根目录执行，并假设已按[启动指南](diagnosis.md)配置本地诊断进程。
 
 ```bash
 export AIOPS_TOPOLOGY_DIR="$PWD/.topology"

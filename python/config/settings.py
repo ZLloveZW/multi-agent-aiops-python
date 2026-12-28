@@ -31,7 +31,9 @@ class Settings(BaseSettings):
     # Prometheus
     prometheus_url: str = "http://localhost:9090"
 
-    # HolmesGPT 的 HTTP 服务地址，模型和数据源由该服务配置。
+    # 本地进程通道由启动器临时分配。外部 HTTP 仅在独立部署时启用。
+    rca_channel: str | None = None
+    rca_channel_key: SecretStr | None = None
     holmes_url: AnyHttpUrl | None = None
     holmes_api_key: SecretStr | None = None
     auto_skills: bool = False
@@ -45,6 +47,14 @@ class Settings(BaseSettings):
     health_max_error_rate: float = Field(0.01, ge=0, le=1)
     health_max_p99_ms: float = Field(500, gt=0)
     health_timeout: float = Field(2, gt=0, le=5)
+
+    @property
+    def rca_transport(self) -> str:
+        if self.rca_channel is not None or self.rca_channel_key is not None:
+            if self.rca_channel and self.rca_channel_key and self.rca_channel_key.get_secret_value():
+                return "local"
+            return "incomplete"
+        return "http" if self.holmes_url else "unconfigured"
 
     @field_validator("holmes_url", "health_probe_url")
     @classmethod

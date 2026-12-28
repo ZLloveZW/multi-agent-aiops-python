@@ -1,4 +1,4 @@
-"""Only for local integration tests. Run the upstream server with a fixed model and a read-only tool."""
+"""Only for local integration tests. Exercise the local engine with a scripted model and read-only tools."""
 
 import argparse
 import asyncio
@@ -24,7 +24,7 @@ QUOTES = [json.dumps(s, separators=(",", ":")) for s in SAMPLES]
 
 
 class Fixtures(BaseHTTPRequestHandler):
-    """OpenAI-compatible test double. The second turn requires a real Holmes tool result."""
+    """OpenAI-compatible test double. The second turn requires a real tool result."""
 
     def log_message(self, format, *args):
         pass
@@ -214,11 +214,25 @@ def server(binary, script, work, *, handler=Fixtures, live_model=None, skill_roo
             env["OPS_SKILL_TEMPORARY_DEMO"] = "1"
         if skill_root is not None:
             env["OPS_SKILLS_DIR"] = str(skill_root.resolve())
-        from integration.holmes_runtime import local_holmes
+        from integration.holmes_runtime import local_engine, local_holmes
 
         try:
-            with local_holmes(binary, work, env, script=script) as (url, token, _):
-                yield url, token, model
+            if script is None:
+                with local_engine(binary, work, env) as (address, token, _):
+                    yield {
+                        "rca_channel": address,
+                        "rca_channel_key": token,
+                        "holmes_url": None,
+                        "holmes_api_key": None,
+                    }, model
+            else:
+                with local_holmes(binary, work, env, script=script) as (url, token, _):
+                    yield {
+                        "rca_channel": None,
+                        "rca_channel_key": None,
+                        "holmes_url": url,
+                        "holmes_api_key": token,
+                    }, model
         finally:
             model.shutdown()
             thread.join()
@@ -239,7 +253,9 @@ def api_restart(cfg):
     prefix = "/api/v1/incidents"
     with patch.object(api, "settings", cfg):
         with TestClient(api.app) as client:
-            assert client.get("/").json()["holmes_configured"]
+            info = client.get("/").json()
+            assert info["holmes_configured"]
+            assert info["rca_transport"] == ("local" if cfg.rca_channel else "http")
             for value in [41] * 20 + [95]:
                 body = {
                     "target_service": "order-service",
@@ -288,8 +304,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         with server(args.python.absolute(), args.server.resolve() if args.server else None, work) as (
-            url,
-            token,
+            connection,
             model,
         ):
             from config.settings import Settings
@@ -304,8 +319,7 @@ def main():
                 cfg = Settings(
                     state_db=str(db),
                     holmes_model=None,
-                    holmes_url=url,
-                    holmes_api_key=token,
+                    **connection,
                     holmes_min_confidence=0.7,
                     aggregation_seconds=60,
                     blast_radius_max_percent=0.2,
@@ -324,7 +338,7 @@ def main():
             print("Skills and MCP verified: fetch_skill, ops_metric, ops_logs, ops_cmdb")
             assert model.queries == [QUERY] * 4, model.queries
             print(
-                "HolmesGPT integration passed",
+                "RCA integration passed",
                 len(model.queries),
                 "PromQL queries",
                 model.turns,

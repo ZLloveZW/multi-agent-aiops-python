@@ -82,11 +82,10 @@ async def run(binary, work):
     seed_catalog(seeds)
     cases = json.loads(SCENARIOS.read_text(encoding="utf-8"))
     with server(binary, None, work, handler=AutomaticModel, skill_root=seeds, overlay=overlay) as (
-        url,
-        key,
+        connection,
         model,
     ):
-        agent = local_agent(url, key, seeds, auto=True)
+        agent = local_agent(connection, seeds, auto=True)
         model.baseline, model.saved = catalog(seeds), []
         for case in cases:
             await investigate(agent, model, case, "learn")

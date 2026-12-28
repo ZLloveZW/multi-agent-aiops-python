@@ -57,7 +57,7 @@ manual_review holmes_not_configured
 
 ## 3. 接入诊断和审批
 
-先停止第一步的实例，避免端口冲突。以下命令分别用于安装并验证完整联调、启动常驻服务。两条命令之间需要完成[模型与工具配置](../holmesgpt.md)。
+先停止第一步的实例，避免端口冲突。以下命令分别用于安装并验证完整联调、启动常驻服务。两条命令之间需要完成[模型与工具配置](../diagnosis.md)。
 
 ```bash
 python run_three_agents.py --setup
@@ -69,7 +69,7 @@ python run_three_agents.py --setup
 python run_three_agents.py --serve
 ```
 
-`--serve` 同时启动本地诊断进程和 API。API 进程工作目录为 `python/`。若需要技能候选与人工发布流程，可改用 `--serve --auto-skills`，按[技能审阅指南](../auto-skills.md)操作。
+`--serve` 同时启动本地诊断进程和 API。在 `GET /` 的响应中检查 `rca_transport` 是否为 `local`。此时诊断进程直接运行仓库内的推理代码。API 进程工作目录为 `python/`。若需要技能候选与人工发布流程，可改用 `--serve --auto-skills`，按[技能审阅指南](../auto-skills.md)操作。
 
 收到 `pending_approval` 后，先用 `GET /api/v1/incidents/{incident_id}` 核对证据、受影响服务、动作与预演。再按[审批客户端示例](../api.md)提交 `approved`、`digest` 和 `reason`。摘要取自本次响应的 `heal.plan_digest`，口令通过 Bearer 请求头发送。
 

@@ -148,7 +148,7 @@ def verified_evidence(report, calls):
 
 class RCAAgent(BaseAgent):
     def __init__(self, event_bus, knowledge_graph=None, config=settings, *, client=None, skill_root=SKILLS):
-        super().__init__(AgentType.RCA, event_bus, "HolmesGPT")
+        super().__init__(AgentType.RCA, event_bus, "RCAAgent")
         self.skill_root = skill_root
         self.topology = knowledge_graph or create_demo_knowledge_graph()
         self.config = config
@@ -172,7 +172,7 @@ class RCAAgent(BaseAgent):
         event = RCAEvent(
             alert_event_id=first.event_id,
             correlation_id=state.incident_id,
-            root_cause="HolmesGPT 未确认根因，需人工排查",
+            root_cause="现有证据不足以确认根因，需人工排查",
             confidence=0,
             affected_services=services,
             evidence=observations,

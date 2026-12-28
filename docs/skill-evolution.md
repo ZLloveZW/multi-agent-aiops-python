@@ -13,7 +13,7 @@ python run_three_agents.py --setup --evolve-skills --report replay.json --export
 git diff --no-index python/skills .skill-preview
 ```
 
-第一条命令启动本地 HolmesGPT，实际调用 `fetch_skill`、MCP 和 `SuggestSkills`。第二条命令核对实验导出与本次收录的版本。基线来自提交 [867cbf2](https://github.com/ZLloveZW/multi-agent-aiops-python/tree/867cbf27b6e3924eb0f9e76076902fe20f5692a1/python/skills)，后续修改正式技能不会改变实验输入。程序在临时目录构建候选，全部通过才导出，不会直接改写运行中的技能库。
+第一条命令启动本地诊断进程，实际调用 `fetch_skill`、MCP 和 `SuggestSkills`。第二条命令核对实验导出与本次收录的版本。基线来自提交 [867cbf2](https://github.com/ZLloveZW/multi-agent-aiops-python/tree/867cbf27b6e3924eb0f9e76076902fe20f5692a1/python/skills)，后续修改正式技能不会改变实验输入。程序在临时目录构建候选，全部通过才导出，不会直接改写运行中的技能库。
 
 [逐条报告](../python/evaluation/skill-replay.json)记录了改动类型、指标组合、正文变更前后的 SHA-256、按需读取和回放结果。新增按基线中不存在的名称统计，修订按同名文件内容变化统计，重复建议不累计。
 
@@ -31,7 +31,7 @@ git diff --no-index python/skills .skill-preview
 ## 模型看到了什么
 
 1. **渐进式披露**。上游运行时在提示词里展示名称和描述。模型匹配到告警后调用 `fetch_skill` 读取正文。新加的核验步骤只写进正文。回放检查初始提示词未泄露这些步骤，且实际取回了预期 Skill。
-2. **提出经验**。开启候选收集后，[诊断客户端](../python/core/holmes.py)向 `/api/chat` 注册无执行副作用的 `SuggestSkills`。借鉴上游同名工具，项目使用约束更窄的参数格式。模型复盘工具调用，提交告警指标、辅助指标和待修订技能名。技能名为空意味着建议新增。检查项文案取自[受控模板](../python/core/skill_learning.py)，模型只选择关联关系。
+2. **提出经验**。开启候选收集后，[诊断客户端](../python/core/holmes.py)在调查请求中声明 `SuggestSkills`，[本地诊断进程](../python/integration/native_engine.py)把它绑定到该轮执行器。该工具只收集建议。借鉴上游同名工具，项目使用约束更窄的参数格式。模型复盘工具调用，提交告警指标、辅助指标和待修订技能名。技能名为空意味着建议新增。检查项文案取自[受控模板](../python/core/skill_learning.py)，模型只选择关联关系。
 3. **验证证据**。[根因分析 Agent](../python/agents/rca_agent.py)先核验诊断、引用、置信度及处置白名单。学习仅处理目标服务的高值告警。两项指标必须在建议之前由只读 MCP 成功查询，响应中有同服务、同指标的有限数值，且诊断引用了这两次调用。修订还要求实际读取过该 Skill。建议和技能正文均不能充当处置证据。
 4. **去重和评审**。只保留白名单内的指标组合、技能标识和内容摘要。相同提案去重，拒绝未匹配的替换、正文已有的重复检查、基线变化、候选摘要不符和同批冲突。回放通过后仍需检查差异再提交。可以通过 Git 恢复旧版技能。
 
@@ -47,7 +47,7 @@ git diff --no-index python/skills .skill-preview
 
 ## 从实际诊断收集后续候选
 
-按[运行指南](holmesgpt.md)配置模型和只读数据源。采集默认关闭，启用后模型可能多调用工具。只支持项目的 `aiops-observations` 工具集和[指标白名单](../python/integration/ops_mcp.py)，业务侧需提供实际可查的指标及 `service` 标签。
+按[运行指南](diagnosis.md)配置模型和只读数据源。采集默认关闭，启用后模型可能多调用工具。只支持项目的 `aiops-observations` 工具集和[指标白名单](../python/integration/ops_mcp.py)，业务侧需提供实际可查的指标及 `service` 标签。
 
 ```bash
 export AIOPS_SKILL_REVIEW_DIR="$PWD/.skill-review"
