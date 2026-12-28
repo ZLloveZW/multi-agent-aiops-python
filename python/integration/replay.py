@@ -1,8 +1,6 @@
-"""Synthetic offline HTTP fixture for demos and tests. Never used by the API."""
+"""Synthetic offline response fixture for demos and tests. Never used by the API."""
 
 import json
-
-import httpx
 
 from core.holmes import HolmesClient
 
@@ -30,15 +28,11 @@ def example():
     }
 
 
-def replay(config):
-    """Only synthetic input should use this transport. No network or model calls."""
-    from pydantic import AnyHttpUrl
+class ReplayClient(HolmesClient):
+    async def _exchange(self, payload):
+        return example()
 
-    local = config.model_copy(
-        update={
-            "holmes_url": AnyHttpUrl("http://fixture.invalid"),
-            "holmes_api_key": None,
-            "holmes_model": None,
-        }
-    )
-    return HolmesClient(local, transport=httpx.MockTransport(lambda _: httpx.Response(200, json=example())))
+
+def replay(config):
+    """Reuse the same output validation without a network or model call."""
+    return ReplayClient(config)

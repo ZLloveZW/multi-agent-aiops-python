@@ -1,11 +1,13 @@
-"""Start the vendored HolmesGPT server in its own interpreter on loopback."""
+"""Start the vendored diagnosis engine in an isolated Python interpreter."""
 
 import argparse
+import logging
 import os
 import secrets
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,6 +15,12 @@ from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
 SOURCE = Path(__file__).resolve().parents[2] / "third_party" / "holmesgpt"
+
+
+def config_directory():
+    """Share configuration and Skill review storage between launcher and review CLI."""
+    directory = os.getenv("AIOPS_RCA_CONFIG_DIR") or os.getenv("HOLMES_CONFIGPATH_DIR") or "~/.holmes"
+    return Path(directory).expanduser().resolve()
 
 
 def configure_investigation(config, *, managed=False):
@@ -50,6 +58,75 @@ def configure_investigation(config, *, managed=False):
     config.mcp_servers = servers
 
 
+def run_native():
+    """Resolve the library from this checkout, independently of installed wheels."""
+    key = os.environ.pop("RCA_CHANNEL_KEY")
+    address = os.environ.pop("RCA_CHANNEL")
+    ready = os.environ.pop("RCA_CHANNEL_READY")
+    concurrency = int(os.environ.pop("RCA_WORKERS"))
+    if not key or not 1 <= concurrency <= 16:
+        raise ValueError("invalid local diagnosis configuration")
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "WARNING"))
+    sys.path[:0] = [str(SOURCE), str(Path(__file__).resolve().parents[1])]
+    import holmes
+
+    if Path(holmes.__file__).resolve() != SOURCE / "holmes/__init__.py":
+        raise RuntimeError("Unexpected diagnostic library path")
+    from integration.engine_channel import listen
+    from integration.native_engine import NativeEngine
+
+    engine = NativeEngine(configure_investigation)
+    if "server" in sys.modules:
+        raise RuntimeError("The local worker must not load the HTTP application")
+    listen(address, key, ready, engine.investigate, concurrency)
+
+
+@contextmanager
+def local_engine(binary, work, env, *, concurrency=3):
+    """Use local IPC, with loopback for hosts that disallow Unix sockets."""
+    for name in ("holmes/__init__.py", "holmes/core/tool_calling_llm.py"):
+        if not (SOURCE / name).is_file():
+            raise FileNotFoundError(SOURCE / name)
+    with tempfile.TemporaryDirectory(prefix="rca-") as directory:
+        ready = Path(directory) / "ready"
+        address = (
+            r"\\.\pipe\aiops-" + secrets.token_hex(16)
+            if os.name == "nt" else str(Path(directory) / "worker.sock")
+        )
+        if os.name != "nt":
+            try:
+                with socket.socket(socket.AF_UNIX):
+                    pass
+            except OSError:
+                address = "127.0.0.1:0"
+        token = secrets.token_hex(32)
+        proc = subprocess.Popen(
+            [str(binary), "-I", str(Path(__file__).resolve()), "--native"],
+            cwd=work,
+            env={
+                **env,
+                "RCA_CHANNEL": address,
+                "RCA_CHANNEL_KEY": token,
+                "RCA_CHANNEL_READY": str(ready),
+                "RCA_WORKERS": str(concurrency),
+                "ENABLED_BY_DEFAULT_TOOLSETS": "",
+                "ENABLE_TELEMETRY": "false",
+                "ENABLE_ADMIN_API": "false",
+            },
+        )
+        try:
+            deadline = time.monotonic() + 90
+            while not ready.exists():
+                if proc.poll() is not None:
+                    raise RuntimeError("Local diagnosis stopped before startup completed")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Local diagnosis did not start in 90 seconds")
+                time.sleep(0.1)
+            yield ready.read_text(encoding="utf-8"), token, proc
+        finally:
+            stop(proc)
+
+
 def serve(port):
     # Keep the upstream module and its relative assets together, even if a wheel is installed.
     for name in ("server.py", "holmes/__init__.py", "holmes/core/tool_calling_llm.py"):
@@ -73,7 +150,7 @@ def serve(port):
 
         register(server, Path(os.getenv("OPS_SKILLS_DIR", project / "skills")), Path(overlay),
                  fixture=os.getenv("OPS_SKILL_TEMPORARY_DEMO") == "1")
-    print(f"HolmesGPT source loaded from {SOURCE}", flush=True)
+    print("Starting the optional HTTP compatibility service", flush=True)
     uvicorn.run(server.app, host="127.0.0.1", port=port, log_level="warning")
 
 
@@ -98,7 +175,7 @@ def local_holmes(binary, work, env, *, script=None):
     if script is not None:
         # The compatibility path must register the same skills and MCP tools as the pinned source.
         if script.name != "server.py":
-            raise ValueError("Expected a HolmesGPT checkout with server.py")
+            raise ValueError("Expected a compatible source checkout with server.py")
         args.extend(["--source", str(script.resolve().parent)])
     proc = subprocess.Popen(
         args,
@@ -116,7 +193,7 @@ def local_holmes(binary, work, env, *, script=None):
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             if proc.poll() is not None:
-                raise RuntimeError("HolmesGPT exited before startup completed")
+                raise RuntimeError("Compatibility service exited before startup completed")
             try:
                 with client.open(url + "/healthz", timeout=1) as response:
                     if response.status == 200:
@@ -125,7 +202,7 @@ def local_holmes(binary, work, env, *, script=None):
                 pass
             time.sleep(0.25)
         else:
-            raise TimeoutError("HolmesGPT did not start in 90 seconds")
+            raise TimeoutError("Compatibility service did not start in 90 seconds")
         yield url, token, proc
     finally:
         stop(proc)
@@ -133,10 +210,14 @@ def local_holmes(binary, work, env, *, script=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--native", action="store_true", help="Use the local diagnosis channel created by the launcher")
     parser.add_argument("--port", type=int, default=5050)
     parser.add_argument("--source", type=Path, default=SOURCE)
     args = parser.parse_args()
     SOURCE = args.source.resolve()
+    if args.native:
+        run_native()
+        sys.exit(0)
     if not os.environ.get("HOLMES_API_KEY", "").strip():
         parser.error("Set HOLMES_API_KEY before starting the standalone service")
     serve(args.port)

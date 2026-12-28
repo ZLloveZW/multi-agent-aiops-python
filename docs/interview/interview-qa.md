@@ -190,7 +190,7 @@ Trace 描述一次跨服务请求。Span 是其中的一段工作，用自己的
 
 ## 多轮诊断
 
-[诊断适配器](../../python/agents/rca_agent.py) · [诊断请求](../../python/core/holmes.py) · [只读 MCP 工具](../../python/integration/ops_mcp.py)
+[诊断适配器](../../python/agents/rca_agent.py) · [诊断请求](../../python/core/holmes.py) · [本地推理入口](../../python/integration/native_engine.py) · [只读 MCP 工具](../../python/integration/ops_mcp.py)
 
 **41　为什么首发告警可能出现在网关，根因却在订单服务？**
 
@@ -274,7 +274,7 @@ Trace 描述一次跨服务请求。Span 是其中的一段工作，用自己的
 
 **60　诊断超时会不会默认执行扩容？**
 
-诊断客户端将超时等错误转换成原因码，缺少有效建议时停在 `manual_review`。未配置诊断服务时，也不会自动用演示答案代替。
+默认启动时，诊断进程直接调用仓库里的推理库。进程通信失败或模型超时后，诊断客户端记录原因码，事件进入 `manual_review`。系统不会改发给外部诊断服务，也不会用演示答案补齐结果。
 
 ## 技能更新
 

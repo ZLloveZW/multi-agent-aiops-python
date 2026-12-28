@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from core.skill_learning import SKILLS
+from integration.holmes_runtime import config_directory
 from integration.holmes_smoke import server
 from integration.skill_review import ReviewStore
 
@@ -31,8 +32,8 @@ async def replay(binary, work, name, guides):
         path = root / slug / "SKILL.md"
         path.parent.mkdir(parents=True)
         path.write_text(text, encoding="utf-8")
-    with server(binary, None, work, handler=SyntheticModel, skill_root=root) as (url, token, model):
-        agent = local_agent(url, token, root)
+    with server(binary, None, work, handler=SyntheticModel, skill_root=root) as (connection, model):
+        agent = local_agent(connection, root)
         for case in selected:
             for phase in ("replay", "negative"):
                 proposal, fetched, queries = await investigate(agent, model, case, phase)
@@ -46,7 +47,7 @@ def main():
     parser.add_argument("operation", choices=["list", "diff", "publish", "rollback"])
     parser.add_argument("revision", nargs="?")
     args = parser.parse_args()
-    home = Path(os.getenv("HOLMES_CONFIGPATH_DIR", "~/.holmes")).expanduser().resolve()
+    home = config_directory()
     store = ReviewStore(Path(os.getenv("OPS_SKILLS_DIR", SKILLS)), home / "learned-skills")
     key = args.revision
     if args.operation == "list":

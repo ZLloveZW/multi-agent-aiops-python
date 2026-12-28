@@ -61,7 +61,7 @@ python run_three_agents.py --demo rollback
 | --- | --- | --- |
 | 聚合、审批和验证分支 | `python run_three_agents.py --demo approve` | 只需应用环境，诊断响应预录 |
 | 诊断引擎能否实际发起工具调用 | `python run_three_agents.py --setup` | 额外创建 `python/.venv-holmes`，脚本模型查询本机模拟数据源 |
-| 接入自己的模型和数据 | `python run_three_agents.py --serve` | 完成完整安装和[模型配置](../holmesgpt.md)后运行，外部模型可能收费，执行仍限沙箱 |
+| 接入自己的模型和数据 | `python run_three_agents.py --serve` | 完成完整安装和[模型配置](../diagnosis.md)后运行，外部模型可能收费，执行仍限沙箱 |
 
 完整联调成功时，最后会出现 `integration passed 4 PromQL queries`。这是四条联调路径的检查结果。模型质量需要另做[独立评测](../rca-evaluation.md)。
 

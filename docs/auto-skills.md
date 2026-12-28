@@ -8,7 +8,7 @@
 python run_three_agents.py --setup --skill-demo --report auto-replay.json
 ```
 
-[自动模式实验](../python/evaluation/skill_demo.py)从 [5 个旧版技能](../python/evaluation/skills_v1/)开始，启动本机 HolmesGPT 和 MCP 服务，使用脚本模型和[模拟指标](../python/evaluation/skill_scenarios.json)。它实际调用工具，在临时目录写入文件，并在同一个服务进程中启动后续调查。演示不会修改仓库，也不调用付费模型。
+[自动模式实验](../python/evaluation/skill_demo.py)从 [5 个旧版技能](../python/evaluation/skills_v1/)开始，启动本地诊断进程和 MCP 服务，使用脚本模型和[模拟指标](../python/evaluation/skill_scenarios.json)。它实际调用工具，在临时目录写入文件，并在同一个诊断进程中启动后续调查。演示不会修改仓库，也不调用付费模型。
 
 | 实验步骤 | 验证内容 |
 | --- | --- |
@@ -23,13 +23,13 @@ python run_three_agents.py --setup --skill-demo --report auto-replay.json
 
 ## 用本地模型服务接入真实诊断
 
-按[配置指南](holmesgpt.md)准备模型和只读数据源，使用独立的 `HOLMES_CONFIGPATH_DIR`。在仓库根目录运行以下命令。
+按[配置指南](diagnosis.md)准备模型和只读数据源，使用独立的 `AIOPS_RCA_CONFIG_DIR`。在仓库根目录运行以下命令。
 
 ```bash
 python run_three_agents.py --serve --auto-skills
 ```
 
-该开关在本地 HolmesGPT 进程启用受 API 密钥保护的 `/api/skill-chat`，同时切换 AIOps 的诊断客户端。原始 `/api/chat` 保持可用。项目没有修改上游源码。自动模式使用请求独立的工具列表，只开放排障技能、任务清单、三个只读 MCP 工具和已配置的 Prometheus 即时与区间查询工具。工具名与返回的引用都经过诊断适配器检查，技能和文件不能成为自愈依据。
+该开关让[本地诊断进程](../python/integration/native_engine.py)为每次调查创建独立的技能会话。[会话工具](../python/integration/skill_tools.py)直接绑定到本次调查的执行器，只开放排障技能、任务清单、三个只读 MCP 工具和已配置的 Prometheus 即时与区间查询工具。工具名与返回的引用都经过诊断适配器检查，技能和文件不能成为自愈依据。
 
 ### 审阅、发布与撤回
 
@@ -62,7 +62,7 @@ python run_three_agents.py --serve --auto-skills
 
 按 `o200k_base` 离线编码，8 份项目自定义 SKILL.md 以换行拼接共 1,602 tokens。同一批技能的实际 Tier 0 索引共 166 tokens，平均每个约 20.8 tokens。相对于假设初始提示词包含全部 8 份文件，技能文本减少 1,436 tokens，约 89.6%。这项对照不包含固定系统指令、内置技能、工具定义、历史对话、后续按需载入的正文及支撑文件，无法推算整次诊断的成本或时延。
 
-在仓库根目录使用已安装的 Holmes 环境复核，使用 LiteLLM 本地附带的词表。
+在仓库根目录使用已安装的诊断环境复核，使用 LiteLLM 本地附带的词表。
 
 ```bash
 cd python

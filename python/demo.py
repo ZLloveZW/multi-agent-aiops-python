@@ -20,10 +20,10 @@ async def run(path, choice, *, live=False, config=None):
     if not live:
         from integration.replay import replay
 
-        print("离线模式，使用构造的 HolmesGPT 响应，不调用模型")
+        print("离线回放，使用预录的诊断结果，不调用模型")
         holmes = replay(cfg)
     else:
-        print("HTTP 模式，直接请求 HolmesGPT")
+        print("本地源码诊断" if cfg.rca_channel else "外部诊断服务")
     flow = Orchestrator(InMemoryEventBus(), config=cfg, holmes=holmes)
     metric = "cpu_usage_percent"
     start = utcnow()
@@ -93,7 +93,7 @@ async def run(path, choice, *, live=False, config=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("choice", choices=["approve", "reject", "rollback"])
-    parser.add_argument("--live", action="store_true", help="使用 AIOPS_HOLMES_URL 请求真实 HolmesGPT 服务")
+    parser.add_argument("--live", action="store_true", help="使用已配置的外部诊断服务")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as path:
         asyncio.run(run(Path(path) / "demo.sqlite", args.choice, live=args.live))

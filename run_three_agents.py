@@ -1,4 +1,4 @@
-"""Run the three-agent sandbox locally with the vendored HolmesGPT runtime."""
+"""Run the three-agent incident response sandbox locally."""
 
 import argparse
 import os
@@ -11,7 +11,7 @@ import time
 import venv
 from pathlib import Path
 
-from python.integration.holmes_runtime import local_holmes, stop
+from python.integration.holmes_runtime import config_directory, local_engine, stop
 
 ROOT = Path(__file__).resolve().parent
 APP = ROOT / "python"
@@ -34,10 +34,10 @@ def install(binary, *requirements):
 
 
 def run_api(port, auto_skills=False):
-    config = Path(os.environ.get("HOLMES_CONFIGPATH_DIR", "~/.holmes")).expanduser().resolve()
+    config = config_directory()
     if not (config / "config.yaml").is_file():
         raise SystemExit(
-            "Set HOLMES_CONFIGPATH_DIR to the directory containing config.yaml. See docs/holmesgpt.md"
+            "Set AIOPS_RCA_CONFIG_DIR to the directory containing config.yaml. See docs/diagnosis.md"
         )
     holmes_env = {k: v for k, v in os.environ.items() if not k.startswith("AIOPS_")}
     holmes_env["HOLMES_CONFIGPATH_DIR"] = str(config)
@@ -49,8 +49,9 @@ def run_api(port, auto_skills=False):
     else:
         holmes_env.pop("OPS_LEARNED_SKILLS", None)
     holmes_env.setdefault("LOG_LEVEL", "WARNING")
-    with local_holmes(HOLMES, config, holmes_env) as (url, token, engine):
-        # Keep model credentials in the HolmesGPT process. Override the external URL for this run only.
+    workers = int(os.environ.get("AIOPS_HOLMES_CONCURRENCY", "3"))
+    with local_engine(HOLMES, config, holmes_env, concurrency=workers) as (address, token, engine):
+        # Keep model credentials in the diagnosis process. Never use an external URL for local runs.
         permitted = {
             "PATH",
             "SystemRoot",
@@ -63,7 +64,9 @@ def run_api(port, auto_skills=False):
             "PYTHONUTF8",
         }
         env = {k: v for k, v in os.environ.items() if k in permitted or k.startswith("AIOPS_")}
-        env.update(AIOPS_HOLMES_URL=url, AIOPS_HOLMES_API_KEY=token, AIOPS_AUTO_SKILLS=str(auto_skills))
+        env.pop("AIOPS_HOLMES_URL", None)
+        env.pop("AIOPS_HOLMES_API_KEY", None)
+        env.update(AIOPS_RCA_CHANNEL=address, AIOPS_RCA_CHANNEL_KEY=token, AIOPS_AUTO_SKILLS=str(auto_skills))
         api = subprocess.Popen(
             [
                 str(AIOPS),
@@ -83,7 +86,7 @@ def run_api(port, auto_skills=False):
         try:
             while api.poll() is None:
                 if engine.poll() is not None:
-                    raise SystemExit("HolmesGPT stopped, shutting down the local API")
+                    raise SystemExit("Local diagnosis stopped, shutting down the API")
                 time.sleep(0.25)
             return api.returncode
         finally:
@@ -95,7 +98,7 @@ def main():
     p.add_argument(
         "--setup",
         action="store_true",
-        help="Install the project and HolmesGPT in separate virtual environments",
+        help="Install the application and diagnosis engine in separate virtual environments",
     )
     p.add_argument(
         "--serve",
@@ -184,7 +187,7 @@ def main():
     if args.serve:
         return run_api(args.port, args.auto_skills)
     print(
-        "本地联调模式，使用仓库内的 HolmesGPT 源码、测试模型、只读 MCP、模拟指标与日志、CMDB 快照和 SQLite 沙箱。",
+        "本地联调模式，使用本地诊断引擎、测试模型、只读 MCP、模拟指标与日志、CMDB 快照和 SQLite 沙箱。",
         flush=True,
     )
     return subprocess.call([str(AIOPS), "integration/holmes_smoke.py"], cwd=APP)

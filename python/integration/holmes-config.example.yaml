@@ -1,5 +1,5 @@
-# Copy as config.yaml into the separate HolmesGPT config directory.
-# Set OPENAI_API_KEY in the HolmesGPT process only. Point to a read-only metrics endpoint.
+# Copy as config.yaml into the directory specified by AIOPS_RCA_CONFIG_DIR.
+# Set OPENAI_API_KEY for the diagnosis process only. Point to a read-only metrics endpoint.
 # The launcher discovers project skills automatically. For MCP tools set OPS_PROMETHEUS_URL,
 # OPS_LOKI_URL and/or OPS_CMDB_FILE in the shell. To restrict metrics to the MCP allowlist,
 # replace the whole toolsets section below with "toolsets: {}". See docs/rca-evaluation.md.
