@@ -1,89 +1,67 @@
-# 事件驱动架构详解
+# 02　三次异常如何变成一个事件
 
-## 什么是事件驱动架构？
+[上一篇　首次运行](01-getting-started.md) · [教程目录](README.md) · [下一篇　从诊断到审批](03-agent-design.md)
 
-传统架构（同步 RPC）：
-```
-A 调用 B → B 处理 → B 返回结果给 A → A 继续
-问题：A 必须等 B 完成，B 挂了 A 也挂
-```
+**目标**　分清样本、告警、事件三个概念，理解相同的告警何时累加、何时静默、何时重新建单。
 
-事件驱动架构：
-```
-A 发布事件到消息总线 → A 继续做自己的事
-B 从消息总线订阅事件 → B 自己处理
-问题解耦：A 不知道 B 存在，B 挂了不影响 A
-```
+## 1. 跟踪一笔请求
 
-## 本项目的事件设计
+[演示脚本](../../python/demo.py)为网关和订单服务分别送入 20 个正常点，值在 40、41、42 之间循环。随后按顺序送入三次 CPU 异常，Trace ID 都是 `checkout-42`。这里的 Trace ID 表示一笔跨服务请求的标识。
 
-### Topic 设计
+| 输入 | 监控动作 | 此时事件中的告警 |
+| --- | --- | --- |
+| 网关 93 | 新建窗口，记录首发 | 网关 1 次 |
+| 网关 95 | 指纹相同，更新次数、极值和最新值 | 网关 2 次，首值 93、峰值 95 |
+| 订单 91 | 服务不同，指纹不同，但调用链相同 | 网关 2 次，订单 1 次 |
+| 推进到第 60 秒并刷新 | 窗口关闭，发起一次调查 | 2 条告警记录，共 3 次异常 |
 
-| Topic | 生产者 | 消费者 | 内容 |
-|-------|--------|--------|------|
-| `aiops.alerts` | MonitorAgent | RCAAgent | 告警事件 |
-| `aiops.events` | RCAAgent | HealAgent | 分析结果 |
-| `aiops.commands` | HealAgent | 执行引擎 | 修复命令 |
-| `aiops.audit` | ChangeAgent | 审计系统 | 审批记录 |
-| `*.dlq` | 消费失败 | 运维团队 | 死信队列 |
+**去重**回答同一条告警出现了几次。**聚合**回答几条不同的告警是否值得一起调查。排查时仍能看到两个服务的指标。
 
-### 事件模型
+## 2. 对照三种标识
 
-所有事件继承 `BaseEvent`：
-```python
-class BaseEvent(BaseModel):
-    event_id: str         # 唯一标识
-    event_type: EventType # 事件类型
-    timestamp: datetime   # 时间戳
-    source_agent: AgentType  # 来源 Agent
-    correlation_id: str   # 关联 ID（同一故障链共用）
-```
+| 标识 | 计算依据 | 为什么这样分 |
+| --- | --- | --- |
+| `series_key` | 服务、指标和排序后的稳定标签。移除 `trace_id`、`span_id`、`request_id`、`timestamp` | 请求切换时仍可共用同一条时序历史 |
+| `fingerprint` | 序列键、Trace ID 或空串、异常方向，拼接后取 SHA-256 | 同序列的高值和低值分开计数，同一请求的重复高值共用指纹 |
+| `incident_id` | 归并窗口所属事件的 ID | 可以关联多个指纹，也用于查询事件和恢复审批 |
 
-`correlation_id` 是关键：同一次故障处理产生的所有事件共享相同的 `correlation_id`，方便追踪整个处理链路。
+原始读数不直接参与指纹。没有 Trace 时，只要序列键相同且异常方向相同，93 和 95 会得到同一个指纹。若标签中的 Pod 发生变化，序列键也会变化。
 
-### 双模实现
+[监控实现](../../python/agents/monitor_agent.py)先用历史点计算基线，再对当前点投票。3σ 衡量当前点偏离均值的程度，EWMA 给近期点更大权重，孤立森林用历史分布识别离群点。至少两票异常才报警，异常点不写回历史。详情见[算法复习](../interview/baguwen.md)。
 
-```python
-# 工厂方法：根据环境选择实现
-def create_event_bus(use_kafka=False):
-    if use_kafka:
-        return KafkaEventBus()     # 生产环境：Kafka
-    return InMemoryEventBus()      # 本地开发：内存队列
-```
+## 3. 改变输入，预测结果
 
-面试加分点：这体现了**依赖倒置原则**（DIP）和**策略模式**。
+先固定租户、集群、命名空间和环境。窗口从首发告警开始计算，采用服务端接收时间，默认区间为 `[0, 60s)`。重复告警不会延长窗口。
 
-## Kafka 核心概念（面试八股）
+| 改动 | 预期结果 |
+| --- | --- |
+| 订单告警在第 59 秒到达，Trace 不变 | 进入原事件 |
+| 首次出现的订单告警恰在第 60 秒到达 | 原窗口先关闭，订单告警另开窗口 |
+| 网关与订单只有一方有 Trace，或两方 Trace 不同 | 分开收集 |
+| 双方都没有 Trace | 新服务与组内每个服务都要相同或沿依赖边单向可达。仅共享同一个上游不够 |
+| 窗口关闭后，同一指纹在首次触发后第 90 秒重现，期间没有恢复 | 默认静默期为 300 秒，返回 `suppressed` 和旧事件 ID |
+| 同一序列、同一 Trace 连续出现 3 个正常点，随后再次异常 | 提前解除该指纹的静默，可以再次触发。若原窗口还有其他活跃告警，仍按聚合规则判断归属 |
 
-### Producer 关键配置
-```
-acks=all        → 所有副本确认才算发送成功（不丢消息）
-retries=3       → 发送失败自动重试
-idempotence=true → 幂等性（重试不会产生重复消息）
-```
+窗口内全部恢复会得到 `recovered` 并跳过诊断。部分恢复时，窗口关闭只交付仍然异常的告警。已经提交审批的计划有独立生命周期，不会因监控恢复自动撤销。
 
-### Consumer 关键配置
-```
-enable.auto.commit=false  → 手动提交 offset（处理完再确认）
-auto.offset.reset=latest  → 从最新消息开始消费
-group.id=aiops-agents     → 消费组（同组内负载均衡）
+## 4. 谁推动下一步
+
+[编排器](../../python/core/orchestrator.py)直接调用各 Agent。`run` 在处理新样本前收取到期窗口，常驻 API 还有后台任务定期执行 `flush`，因此最后一次上报后也能触发排查。取出窗口后释放监控锁，再等待外部诊断。
+
+| 运行时记录 | 实际内容 |
+| --- | --- |
+| `aiops.alerts` | 编排器发布首条仍活跃的告警。完整告警组由 `IncidentState.alerts` 传给诊断 |
+| `aiops.events` | 诊断结果，以及存在时的自愈事件 |
+| `aiops.audit` | 存在变更事件时发布审批及审计快照 |
+
+默认 API 使用[内存事件总线](../../python/core/event_bus.py)。中间阶段的启动由编排器控制，默认链路不依赖 Kafka 消费者。重启会清空基线、未关闭窗口和内存事件记录，已保存的审批可以从 SQLite 继续。
+
+## 5. 用测试验证边界
+
+完成第一篇的轻量安装后，在仓库根目录运行。Windows 下将 `python/.venv/bin/python` 换为 `python\.venv\Scripts\python.exe`。
+
+```bash
+python/.venv/bin/python -m pytest -q python/tests/test_monitor.py
 ```
 
-### 死信队列 (DLQ)
-消费失败的消息发送到 `topic.dlq`，避免阻塞正常消费：
-```python
-async def _send_to_dlq(self, topic, value, error):
-    dlq_topic = f"{topic}.dlq"
-    self._producer.produce(topic=dlq_topic, value=value)
-```
-
-## 面试必考问题
-
-**Q: Kafka 如何保证消息不丢？**
-A: Producer 端 `acks=all` + Consumer 端手动 commit + 消息持久化到磁盘
-
-**Q: 如何保证消息不重复消费？**
-A: 消费端做幂等处理（用 event_id 去重），或者使用 Kafka 事务
-
-**Q: 背压怎么处理？**
-A: Kafka 天然支持——Consumer 拉取模式，处理不过来就不拉
+在[对应测试](../../python/tests/test_monitor.py)中先读 `test_window_to_rca_and_heal`，找到第 59 秒尚未交付、第 60 秒只触发一次的断言。再读 `test_recovering_first_service_keeps_the_original_window`，观察首发服务恢复后如何保留原来的关窗时间。
