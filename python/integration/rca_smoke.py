@@ -214,7 +214,7 @@ def server(binary, script, work, *, handler=Fixtures, live_model=None, skill_roo
             env["OPS_SKILL_TEMPORARY_DEMO"] = "1"
         if skill_root is not None:
             env["OPS_SKILLS_DIR"] = str(skill_root.resolve())
-        from integration.holmes_runtime import local_engine, local_holmes
+        from integration.rca_runtime import compatibility_server, local_engine
 
         try:
             if script is None:
@@ -226,7 +226,7 @@ def server(binary, script, work, *, handler=Fixtures, live_model=None, skill_roo
                         "holmes_api_key": None,
                     }, model
             else:
-                with local_holmes(binary, work, env, script=script) as (url, token, _):
+                with compatibility_server(binary, work, env, script=script) as (url, token, _):
                     yield {
                         "rca_channel": None,
                         "rca_channel_key": None,
@@ -291,7 +291,7 @@ def api_restart(cfg):
 
 def main():
     parser = argparse.ArgumentParser()
-    env = Path(__file__).resolve().parents[1] / ".venv-holmes"
+    env = Path(__file__).resolve().parents[1] / ".venv-rca"
     executable = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     parser.add_argument("--python", type=Path, default=executable)
     parser.add_argument("--server", type=Path, help="Override the vendored server for a compatibility test")

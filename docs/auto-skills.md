@@ -66,7 +66,7 @@ python run_three_agents.py --serve --auto-skills
 
 ```bash
 cd python
-.venv-holmes/bin/python -m evaluation.skill_tokens
+.venv-rca/bin/python -m evaluation.skill_tokens
 ```
 
 ## 创建与自改进

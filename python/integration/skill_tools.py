@@ -1,4 +1,4 @@
-"""Bind the two local tools to a fresh HolmesGPT executor for each RCA investigation."""
+"""Bind the two local tools to a fresh tool executor for each RCA investigation."""
 
 from pathlib import Path
 
@@ -129,7 +129,7 @@ def include_index(messages, session):
     instructions = RULES + session.index()
     system = messages[0]
     if system["role"] != "system":
-        raise RuntimeError("Expected a Holmes system message")
+        raise RuntimeError("Expected a system message for the Skill index")
     if isinstance(system["content"], list):
         system["content"].append({"type": "text", "text": instructions})
     else:

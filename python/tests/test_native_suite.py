@@ -6,7 +6,6 @@ import json
 from unittest.mock import Mock
 
 import pytest
-
 from evaluation import native_suite as suite
 
 
@@ -19,7 +18,7 @@ def test_inventory_and_reference():
     ignores = (suite.UPSTREAM.parents[1] / ".gitignore").read_text().splitlines()
     for path in suite.ASSETS:
         assert not path.endswith("test_case.yaml")
-        assert "/third_party/holmesgpt/tests/llm/fixtures/" + path in ignores
+        assert "/third_party/rca-engine/tests/llm/fixtures/" + path in ignores
 
     baseline = json.loads((suite.HERE / "deepseek-reference.json").read_text(encoding="utf-8"))
     assert baseline["scope"] == "upstream_fast_benchmark"

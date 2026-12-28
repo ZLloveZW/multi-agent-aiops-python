@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from core.skill_learning import Check, catalog, digest, render
-from integration.holmes_smoke import server
+from integration.rca_smoke import server
 
 from evaluation.run import call
 from evaluation.skill_replay import (

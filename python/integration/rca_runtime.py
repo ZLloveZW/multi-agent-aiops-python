@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
-SOURCE = Path(__file__).resolve().parents[2] / "third_party" / "holmesgpt"
+SOURCE = Path(__file__).resolve().parents[2] / "third_party" / "rca-engine"
 
 
 def config_directory():
@@ -165,7 +165,7 @@ def stop(proc):
 
 
 @contextmanager
-def local_holmes(binary, work, env, *, script=None):
+def compatibility_server(binary, work, env, *, script=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]

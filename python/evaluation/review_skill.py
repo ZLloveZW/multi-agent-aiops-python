@@ -9,8 +9,8 @@ import tempfile
 from pathlib import Path
 
 from core.skill_learning import SKILLS
-from integration.holmes_runtime import config_directory
-from integration.holmes_smoke import server
+from integration.rca_runtime import config_directory
+from integration.rca_smoke import server
 from integration.skill_review import ReviewStore
 
 from evaluation.skill_replay import (
@@ -74,7 +74,7 @@ def main():
         store.rollback(key)
         print("Reverted", key)
     else:
-        binary = SKILLS.parent / ".venv-holmes" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        binary = SKILLS.parent / ".venv-rca" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         name, guides = store.preview(key)
         with tempfile.TemporaryDirectory() as work:
             asyncio.run(replay(binary, Path(work), name, guides))

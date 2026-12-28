@@ -2,7 +2,7 @@
 
 ## 跟踪一次排查
 
-[诊断适配器](../python/agents/rca_agent.py) 将同一事件的告警、动态基线和候选服务交给[本地诊断进程](../python/integration/native_engine.py)。[上游多轮工具调用循环](../third_party/holmesgpt/holmes/core/tool_calling_llm.py) 支持 ReAct 式排查。模型每轮可以请求一个或多个工具，根据返回的观测决定继续取证或输出诊断。线上调用顺序由模型决定。
+[诊断适配器](../python/agents/rca_agent.py) 将同一事件的告警、动态基线和候选服务交给[本地诊断进程](../python/integration/native_engine.py)。[上游多轮工具调用循环](../third_party/rca-engine/holmes/core/tool_calling_llm.py) 支持 ReAct 式排查。模型每轮可以请求一个或多个工具，根据返回的观测决定继续取证或输出诊断。线上调用顺序由模型决定。
 
 以订单服务 CPU 升高为例，本地联调按以下顺序检查实际调用。
 
@@ -54,7 +54,7 @@ python run_three_agents.py --setup --eval --report rca-local.json
 python run_three_agents.py
 ```
 
-第一条命令只评测诊断阶段。它启动本地诊断进程、MCP 和合成数据接口。[六个场景](../python/evaluation/cases.json) 覆盖五种故障和一例证据不足。脚本模型按预设场景请求技能、调用工具、给出建议。程序核验实际返回的工具结果、技能和处置分支，另用一对预设 A/B 响应验证[原生评分器](../third_party/holmesgpt/tests/llm/utils/classifiers.py)的通过和失败路径。全程不需要 API 密钥。第二条命令单独验证从监控到沙箱自愈的批准、拒绝、验证失败回滚和重启续批。
+第一条命令只评测诊断阶段。它启动本地诊断进程、MCP 和合成数据接口。[六个场景](../python/evaluation/cases.json) 覆盖五种故障和一例证据不足。脚本模型按预设场景请求技能、调用工具、给出建议。程序核验实际返回的工具结果、技能和处置分支，另用一对预设 A/B 响应验证[原生评分器](../third_party/rca-engine/tests/llm/utils/classifiers.py)的通过和失败路径。全程不需要 API 密钥。第二条命令单独验证从监控到沙箱自愈的批准、拒绝、验证失败回滚和重启续批。
 
 ### 对照组
 
@@ -88,13 +88,13 @@ python run_three_agents.py --eval --live --report rca-live.json
 
 ## 项目评测用例库
 
-项目集成了 [HolmesGPT 0.49.0 原生套件](../third_party/holmesgpt/tests/llm/)中的全部 307 个 `test_case.yaml`，沿用上游评分器及资源配置。项目自建的 [6 个合成场景](../python/evaluation/cases.json)走三 Agent 系统中的 RCA 适配器，单独统计。原生套件直接测上游引擎，无法单独验证本项目新增的拓扑排序或处置策略。
+项目集成了 [上游原生评测套件](../third_party/rca-engine/tests/llm/)中的全部 307 个 `test_case.yaml`，沿用上游评分器及资源配置。[来源和版本](../third_party/rca-engine/)与项目场景分开记录。项目自建的 [6 个合成场景](../python/evaluation/cases.json)走三 Agent 系统中的 RCA 适配器，单独统计。原生套件直接测上游引擎，无法单独验证本项目新增的拓扑排序或处置策略。
 
 | 类别 | 用例定义数 | 本地默认配置下 pytest 收集数 |
 | --- | ---: | ---: |
-| [问题调查与问答](../third_party/holmesgpt/tests/llm/fixtures/test_ask_holmes/) | 294 | 317 |
-| [上下文压缩](../third_party/holmesgpt/tests/llm/fixtures/compaction/) | 7 | 7 |
-| [健康检查](../third_party/holmesgpt/tests/llm/fixtures/test_holmes_checks/) | 6 | 6 |
+| [问题调查与问答](../third_party/rca-engine/tests/llm/fixtures/test_ask_holmes/) | 294 | 317 |
+| [上下文压缩](../third_party/rca-engine/tests/llm/fixtures/compaction/) | 7 | 7 |
+| [健康检查](../third_party/rca-engine/tests/llm/fixtures/test_holmes_checks/) | 6 | 6 |
 | 模型配置、前端工具文本恢复等 Python 测试 | — | 16 |
 | **合计** | **307** | **346** |
 
@@ -113,8 +113,8 @@ python run_three_agents.py --setup --collect-evals
 完成准备后，命令仅执行 `pytest --collect-only`，不调用付费模型、不创建集群资源。仓库根目录的 `pytest` 仍只运行本项目测试。可在 Linux 或 macOS 下单独运行上游离线文本恢复测试。
 
 ```bash
-cd third_party/holmesgpt
-../../python/.venv-holmes/bin/python -m pytest -o addopts= -q tests/llm/test_frontend_tool_turn_content.py
+cd third_party/rca-engine
+../../python/.venv-rca/bin/python -m pytest -o addopts= -q tests/llm/test_frontend_tool_turn_content.py
 ```
 
 运行涉及集群的用例前，请检查对应的 `test_case.yaml`、工具权限和费用。部分用例会创建和删除 Kubernetes 命名空间、修改工作负载或访问外部服务。请使用隔离的临时测试环境，避免在生产集群上下文中直接执行整个套件。

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from unittest.mock import Mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "third_party" / "holmesgpt"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "third_party" / "rca-engine"))
 
 
 def main():

@@ -8,9 +8,9 @@ from agents.rca_agent import topology_context
 from api import main
 from config.settings import Settings
 from core.event_bus import InMemoryEventBus
-from core.holmes import HolmesClient
 from core.knowledge_graph import create_demo_knowledge_graph
 from core.orchestrator import Orchestrator
+from core.rca_client import RCAClient
 from fastapi.testclient import TestClient
 from integration.replay import example
 from models.events import AlertEvent, IncidentState, Severity
@@ -30,7 +30,7 @@ def cfg(tmp_path):
 
 def make_flow(cfg, handler):
     return Orchestrator(
-        InMemoryEventBus(), config=cfg, holmes=HolmesClient(cfg, transport=httpx.MockTransport(handler))
+        InMemoryEventBus(), config=cfg, holmes=RCAClient(cfg, transport=httpx.MockTransport(handler))
     )
 
 
@@ -144,7 +144,7 @@ async def test_fail_closed(cfg, failure, reason):
         if failure.isnumeric():
             return httpx.Response(int(failure), text="secret")
         if failure == "oversize":
-            return httpx.Response(200, content=b"x" * (HolmesClient.MAX_BYTES + 1))
+            return httpx.Response(200, content=b"x" * (RCAClient.MAX_BYTES + 1))
         if failure == "invalid":
             return httpx.Response(200, json={"analysis": "looks like a deployment"})
         data = example()
@@ -312,7 +312,7 @@ async def test_contradictory_quote_stops_auto_heal(cfg, log, claim, block):
 ])
 def test_uncited_metric_is_scoped_by_service_and_version(service, release, value, conflict):
     from core.evidence import check_consistency
-    from core.holmes import Diagnosis, InvestigationError
+    from core.rca_client import Diagnosis, InvestigationError
 
     report = Diagnosis.model_validate_json(example()["analysis"])
     report.root_cause = "v3 CPU=95%"

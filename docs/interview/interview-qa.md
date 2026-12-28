@@ -190,7 +190,7 @@ Trace 描述一次跨服务请求。Span 是其中的一段工作，用自己的
 
 ## 多轮诊断
 
-[诊断适配器](../../python/agents/rca_agent.py) · [诊断请求](../../python/core/holmes.py) · [本地推理入口](../../python/integration/native_engine.py) · [只读 MCP 工具](../../python/integration/ops_mcp.py)
+[诊断适配器](../../python/agents/rca_agent.py) · [诊断请求](../../python/core/rca_client.py) · [本地推理入口](../../python/integration/native_engine.py) · [只读 MCP 工具](../../python/integration/ops_mcp.py)
 
 **41　为什么首发告警可能出现在网关，根因却在订单服务？**
 
@@ -234,7 +234,7 @@ Trace 描述一次跨服务请求。Span 是其中的一段工作，用自己的
 
 ## 证据核验
 
-[引用校验](../../python/agents/rca_agent.py) · [冲突检测](../../python/core/evidence.py) · [反例测试](../../python/tests/test_holmes.py)
+[引用校验](../../python/agents/rca_agent.py) · [冲突检测](../../python/core/evidence.py) · [反例测试](../../python/tests/test_rca_client.py)
 
 **51　模型自评 0.99 就能执行吗？**
 

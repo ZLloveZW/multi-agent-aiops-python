@@ -182,7 +182,7 @@ async def test_rollback_breaker_and_recovery(config):
 
 @pytest.fixture
 def api_replay(monkeypatch):
-    monkeypatch.setattr("agents.rca_agent.HolmesClient", replay)
+    monkeypatch.setattr("agents.rca_agent.RCAClient", replay)
 
 
 def test_api_authorization_and_restart(config, monkeypatch, api_replay):

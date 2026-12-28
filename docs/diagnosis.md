@@ -4,7 +4,7 @@
 
 ## 1. 在本机复现一次排查
 
-在仓库根目录使用 Python 3.12。首次运行需要联网安装依赖，已有完整环境可省略 `--setup`。
+在仓库根目录使用 Python 3.12。首次运行需要联网安装依赖，已有完整环境可省略 `--setup`。从旧版升级后请先执行一次 `--setup`，将可编辑安装指向新的源码目录。脚本会创建 `python/.venv-rca`，原环境和审批数据库会保留。
 
 ```bash
 python run_three_agents.py --setup
@@ -19,11 +19,11 @@ Windows 可用 `py -3.12`，Linux 和 macOS 可用 `python3.12`。[启动脚本]
 | 处置 | 引用与目标通过核验后，分别演练批准、拒绝和验证失败后的回滚 |
 | 恢复 | 重启应用后用同一检查点审批，再次审批返回 409 |
 
-末尾看到 `Skills and MCP verified` 和 `RCA integration passed 4 PromQL queries` 表示联调通过。[联调脚本](../python/integration/holmes_smoke.py)使用脚本模型、临时数据库和模拟数据源，无需真实密钥。它验证流程，不能衡量真实模型准确率。只想看预录结果可运行 `python run_three_agents.py --demo approve`。
+末尾看到 `Skills and MCP verified` 和 `RCA integration passed 4 PromQL queries` 表示联调通过。[联调脚本](../python/integration/rca_smoke.py)使用脚本模型、临时数据库和模拟数据源，无需真实密钥。它验证流程，不能衡量真实模型准确率。只想看预录结果可运行 `python run_three_agents.py --demo approve`。
 
 ## 2. 接入自己的模型与数据
 
-将[配置样例](../python/integration/holmes-config.example.yaml)复制到独立目录，修改模型标识和 `prometheus_url`。模型需要支持工具调用和严格 JSON Schema。若只使用 MCP，把整个 `toolsets` 段替换为 `toolsets: {}`。
+将[配置样例](../python/integration/rca-config.example.yaml)复制到独立目录，修改模型标识和 `prometheus_url`。模型需要支持工具调用和严格 JSON Schema。若只使用 MCP，把整个 `toolsets` 段替换为 `toolsets: {}`。
 
 启动前按[只读数据源配置](rca-evaluation.md)设置需要的 `OPS_PROMETHEUS_URL`、`OPS_LOKI_URL` 和 `OPS_CMDB_FILE`。只会注册已配置的数据源。指标标签、快照中的服务名和拓扑节点要一致。向本项目提交指标不会把数据写入 Prometheus。
 
@@ -32,7 +32,7 @@ Windows 可用 `py -3.12`，Linux 和 macOS 可用 `python3.12`。[启动脚本]
 ```bash
 export AIOPS_RCA_CONFIG_DIR="$HOME/.config/aiops-rca"
 mkdir -p -m 700 "$AIOPS_RCA_CONFIG_DIR"
-cp -n python/integration/holmes-config.example.yaml "$AIOPS_RCA_CONFIG_DIR/config.yaml"
+cp -n python/integration/rca-config.example.yaml "$AIOPS_RCA_CONFIG_DIR/config.yaml"
 # 按实际环境编辑 $AIOPS_RCA_CONFIG_DIR/config.yaml 后再继续
 read -rsp "OpenAI API key: " OPENAI_API_KEY
 export OPENAI_API_KEY
@@ -54,7 +54,7 @@ Windows PowerShell 也可以使用 `$env:AIOPS_RCA_CONFIG_DIR` 指定配置目�
 | 返回值 | 含义 |
 | --- | --- |
 | `local` | 由启动脚本管理独立 Python 进程，直接执行仓库内的推理代码 |
-| `http` | 单独启动应用并显式配置了[外部兼容服务](holmesgpt.md) |
+| `http` | 单独启动应用并显式配置了[外部兼容服务](external-diagnosis.md) |
 | `unconfigured` 或 `incomplete` | 诊断未配置或本机通道参数不完整，事件转人工 |
 
 完整联调和 `--serve` 默认使用[本地推理入口](../python/integration/native_engine.py)。启动器校验源码位置，两个 Python 环境通过[带身份验证的本机通道](../python/integration/engine_channel.py)传递 JSON。Windows 使用命名管道，Unix 系统优先使用域套接字，禁用时使用回环地址的临时端口。诊断进程无需启动 HTTP 应用。即使配置过外部地址，本地调查失败也不会改发给外部服务。
@@ -65,7 +65,7 @@ Windows PowerShell 也可以使用 `$env:AIOPS_RCA_CONFIG_DIR` 指定配置目�
 
 | 观察到的值 | 建议检查 |
 | --- | --- |
-| `rca.metadata.reason = holmes_not_configured` | 确认通过 `--serve` 启动，单独运行 API 时检查[外部服务配置](holmesgpt.md) |
+| `rca.metadata.reason = holmes_not_configured` | 确认通过 `--serve` 启动，单独运行 API 时检查[外部服务配置](external-diagnosis.md) |
 | `local_diagnosis_unavailable` | 检查诊断进程和本机通道，用启动脚本一起重启 API 和诊断进程 |
 | `local_diagnosis_busy`、`holmes_timeout` | 检查并发、模型和工具耗时，默认并发为 3，单次超时为 90 秒 |
 | `local_diagnosis_failed` | 查看诊断进程的错误类型，核对模型配置及数据源权限 |

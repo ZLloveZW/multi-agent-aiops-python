@@ -11,13 +11,13 @@ import time
 import venv
 from pathlib import Path
 
-from python.integration.holmes_runtime import config_directory, local_engine, stop
+from python.integration.rca_runtime import config_directory, local_engine, stop
 
 ROOT = Path(__file__).resolve().parent
 APP = ROOT / "python"
 EXE = Path("Scripts/python.exe" if os.name == "nt" else "bin/python")
 AIOPS = APP / ".venv" / EXE
-HOLMES = APP / ".venv-holmes" / EXE
+RCA_PYTHON = APP / ".venv-rca" / EXE
 
 
 def install(binary, *requirements):
@@ -39,18 +39,18 @@ def run_api(port, auto_skills=False):
         raise SystemExit(
             "Set AIOPS_RCA_CONFIG_DIR to the directory containing config.yaml. See docs/diagnosis.md"
         )
-    holmes_env = {k: v for k, v in os.environ.items() if not k.startswith("AIOPS_")}
-    holmes_env["HOLMES_CONFIGPATH_DIR"] = str(config)
-    if holmes_env.get("OPS_CMDB_FILE"):
-        holmes_env["OPS_CMDB_FILE"] = str(Path(holmes_env["OPS_CMDB_FILE"]).expanduser().resolve(strict=True))
-    holmes_env.pop("OPS_SKILL_TEMPORARY_DEMO", None)
+    engine_env = {k: v for k, v in os.environ.items() if not k.startswith("AIOPS_")}
+    engine_env["HOLMES_CONFIGPATH_DIR"] = str(config)
+    if engine_env.get("OPS_CMDB_FILE"):
+        engine_env["OPS_CMDB_FILE"] = str(Path(engine_env["OPS_CMDB_FILE"]).expanduser().resolve(strict=True))
+    engine_env.pop("OPS_SKILL_TEMPORARY_DEMO", None)
     if auto_skills:
-        holmes_env["OPS_LEARNED_SKILLS"] = str(config / "learned-skills")
+        engine_env["OPS_LEARNED_SKILLS"] = str(config / "learned-skills")
     else:
-        holmes_env.pop("OPS_LEARNED_SKILLS", None)
-    holmes_env.setdefault("LOG_LEVEL", "WARNING")
+        engine_env.pop("OPS_LEARNED_SKILLS", None)
+    engine_env.setdefault("LOG_LEVEL", "WARNING")
     workers = int(os.environ.get("AIOPS_HOLMES_CONCURRENCY", "3"))
-    with local_engine(HOLMES, config, holmes_env, concurrency=workers) as (address, token, engine):
+    with local_engine(RCA_PYTHON, config, engine_env, concurrency=workers) as (address, token, engine):
         # Keep model credentials in the diagnosis process. Never use an external URL for local runs.
         permitted = {
             "PATH",
@@ -147,26 +147,26 @@ def main():
     if args.setup:
         install(AIOPS, "-r", "python/requirements-core.txt")
         if not args.demo:
-            install(HOLMES, "-e", "third_party/holmesgpt")
+            install(RCA_PYTHON, "-e", "third_party/rca-engine")
         if args.eval or args.collect_evals:
-            install(HOLMES, "-r", "python/evaluation/requirements.txt")
+            install(RCA_PYTHON, "-r", "python/evaluation/requirements.txt")
     if args.demo:
         if not AIOPS.is_file():
             p.error("Use --setup with --demo on the first run")
         env = {k: v for k, v in os.environ.items() if not k.startswith("AIOPS_")}
         with tempfile.TemporaryDirectory() as work:
             return subprocess.call([str(AIOPS), str(APP / "demo.py"), args.demo], cwd=work, env=env)
-    if not AIOPS.is_file() or not HOLMES.is_file():
+    if not AIOPS.is_file() or not RCA_PYTHON.is_file():
         p.error("Run python run_three_agents.py --setup with Python 3.12 first")
     if args.skill_demo:
-        cmd = [str(AIOPS), "-m", "evaluation.skill_demo", str(HOLMES)]
+        cmd = [str(AIOPS), "-m", "evaluation.skill_demo", str(RCA_PYTHON)]
         if args.report:
             if args.report.exists() or args.report.suffix.lower() != ".json":
                 p.error("Choose a new .json report")
             cmd.append(str(args.report.absolute()))
         return subprocess.call(cmd, cwd=APP)
     if args.evolve_skills:
-        cmd = [str(AIOPS), "-m", "evaluation.skill_replay", "--python", str(HOLMES)]
+        cmd = [str(AIOPS), "-m", "evaluation.skill_replay", "--python", str(RCA_PYTHON)]
         for option in ("export_skills", "report", "candidates", "scenarios"):
             if value := getattr(args, option):
                 cmd.extend(["--" + option.replace("_", "-"), str(value.absolute())])
@@ -174,9 +174,9 @@ def main():
     if args.collect_evals:
         from python.evaluation.native_suite import collect
 
-        return collect(HOLMES)
+        return collect(RCA_PYTHON)
     if args.eval:
-        cmd = [str(AIOPS), "-m", "evaluation.run", "--python", str(HOLMES)]
+        cmd = [str(AIOPS), "-m", "evaluation.run", "--python", str(RCA_PYTHON)]
         if args.live:
             cmd.append("--live")
         if args.compare:
@@ -190,7 +190,7 @@ def main():
         "本地联调模式，使用本地诊断引擎、测试模型、只读 MCP、模拟指标与日志、CMDB 快照和 SQLite 沙箱。",
         flush=True,
     )
-    return subprocess.call([str(AIOPS), "integration/holmes_smoke.py"], cwd=APP)
+    return subprocess.call([str(AIOPS), "integration/rca_smoke.py"], cwd=APP)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""HolmesGPT performs RCA. This adapter scopes context and validates the evidence/action boundary."""
+"""Scope RCA context, verify tool evidence and validate the proposed action."""
 
 import asyncio
 import json
@@ -7,8 +7,8 @@ from collections import Counter, deque
 
 from config.settings import settings
 from core.evidence import check_consistency
-from core.holmes import HolmesClient, InvestigationError
 from core.knowledge_graph import create_demo_knowledge_graph
+from core.rca_client import InvestigationError, RCAClient
 from core.skill_learning import SKILLS, propose, stage
 from models.events import AgentType, IncidentState, RCAEvent
 
@@ -77,7 +77,7 @@ def topology_context(topology, services, depth):
 
 
 def tool_text(name, data):
-    """Match Holmes' compact UTF-8 JSON. PromQL input and tool descriptions are not observations."""
+    """Match the diagnostic tool’s compact UTF-8 JSON. PromQL input and tool descriptions are not observations."""
     if name in {"execute_prometheus_instant_query", "execute_prometheus_range_query"}:
         # /api/chat in 0.49 serializes MetricsBasedResponse as a JSON string.
         if isinstance(data, str):
@@ -152,7 +152,7 @@ class RCAAgent(BaseAgent):
         self.skill_root = skill_root
         self.topology = knowledge_graph or create_demo_knowledge_graph()
         self.config = config
-        self.client = client or HolmesClient(config)
+        self.client = client or RCAClient(config)
         self.slots = asyncio.Semaphore(config.holmes_concurrency)
 
     async def process(self, state: IncidentState) -> IncidentState:
