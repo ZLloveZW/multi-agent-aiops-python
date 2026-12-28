@@ -7,9 +7,14 @@ import sqlite3
 from threading import RLock
 from typing import TypedDict
 
+from config.settings import settings
+from core.clock import utcnow
+from core.knowledge_graph import create_demo_knowledge_graph
+from core.remediation import InvalidPlan, Sandbox
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
+from models.events import AgentType, ChangeEvent, EventType, HealEvent, IncidentState
 
 from agents.base_agent import BaseAgent
 from agents.heal_policy import (
@@ -20,11 +25,6 @@ from agents.heal_policy import (
     RiskScorer,
     select_action,
 )
-from config.settings import settings
-from core.clock import utcnow
-from core.knowledge_graph import create_demo_knowledge_graph
-from core.remediation import InvalidPlan, Sandbox
-from models.events import AgentType, ChangeEvent, EventType, HealEvent, IncidentState
 
 
 class Workflow(TypedDict):
@@ -72,6 +72,11 @@ class HealAgent(BaseAgent):
         g.add_conditional_edges("approval", lambda s: "execute" if s["case"]["status"] == "approved" else END)
         g.add_edge("execute", END)
         self.graph = g.compile(checkpointer=SqliteSaver(self._db))
+
+    def replace_topology(self, graph):
+        # Do not swap a graph between the final impact check and execution.
+        with self._lock:
+            self.topology = graph
 
     def close(self):
         with self._lock:

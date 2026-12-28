@@ -4,7 +4,6 @@ from datetime import datetime, timedelta
 
 import httpx
 import pytest
-
 from agents.monitor_agent import series_key
 from config.settings import Settings
 from core.event_bus import InMemoryEventBus
@@ -174,3 +173,73 @@ async def test_no_default_action_without_diagnosis(flow, metric, value, directio
     assert alert["name"] == metric and alert["direction"] == direction
     assert case.status == "manual_review" and case.heal_event is None
     assert case.rca_event.metadata["reason"] == "inconclusive"
+
+
+@pytest.mark.asyncio
+async def test_recovery_releases_quiet_period_and_skips_closed_alerts(flow):
+    await warm(flow, "order-service")
+    initial = await sample(flow, "order-service", 91)
+    await sample(flow, "order-service", 99)
+    await sample(flow, "order-service", 94)
+    assert initial.alert_event.metadata["peak"] == 99
+    assert initial.alert_event.metadata["latest"] == 94
+    for _ in range(3):
+        await sample(flow, "order-service", 41, "unrelated")
+    assert initial.status == "collecting"
+    for _ in range(3):
+        await sample(flow, "order-service", 41)
+    assert flow.get_checkpoint(initial.incident_id).status == "recovered"
+    advance(flow, 61)
+    assert not await flow.flush()
+    second = await sample(flow, "order-service", 92)
+    assert second.incident_id != initial.incident_id and second.status == "collecting"
+    advance(flow, 61)
+    await flow.flush()
+    for _ in range(3):
+        await sample(flow, "order-service", 41)
+    assert (await sample(flow, "order-service", 93)).status == "collecting"
+
+
+@pytest.mark.asyncio
+async def test_forest_refresh_uses_accepted_samples_and_lru(flow):
+    monitor = flow.monitor
+    monitor.refresh = 2
+    monitor.forest_limit = 1
+    await warm(flow, "order-service")
+    await sample(flow, "order-service", 91)
+    key = series_key("order-service", "cpu_usage_percent", {})
+    model = monitor.forests[key][0]
+    for value in [99, 41, 41]:
+        await sample(flow, "order-service", value)
+        assert model is monitor.forests[key][0]
+    await sample(flow, "order-service", 41)
+    assert model is not monitor.forests[key][0]
+    await warm(flow, "api-gateway")
+    await sample(flow, "api-gateway", 41)
+    assert key not in monitor.forests
+
+
+def test_multidimensional_detector_scores_a_fitted_forest():
+    from models.time_series import MultiDimensionalIFDetector
+
+    detector = MultiDimensionalIFDetector()
+    result = detector.detect([[float(i), 2 * i] for i in range(30)], [15.0, 30.0])
+    assert result.algorithm == "multi_dim_if"
+    assert result.score < 0 and not result.is_anomaly
+
+
+@pytest.mark.asyncio
+async def test_recovering_first_service_keeps_the_original_window(flow):
+    await warm(flow, "api-gateway")
+    await warm(flow, "order-service")
+    case = await sample(flow, "api-gateway", 93, "checkout")
+    advance(flow, 20)
+    await sample(flow, "order-service", 94, "checkout")
+    for _ in range(3):
+        await sample(flow, "api-gateway", 41, "checkout")
+    assert case.status == "collecting"
+    advance(flow, 40)
+    (result,) = await flow.flush()
+    assert result.related_services == ["order-service"]
+    assert result.alert_event.target_service == "order-service"
+    assert [a.target_service for a in result.alerts] == ["order-service"]

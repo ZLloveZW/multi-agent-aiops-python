@@ -1,38 +1,4 @@
-"""时序异常检测模块 — 多算法集成
-
-核心算法（面试必问）：
-
-1. 3-Sigma (Z-Score):
-   - 原理：假设数据服从正态分布，超过 μ±3σ 的点为异常
-   - 优点：简单快速，O(n)
-   - 缺点：不适合非正态分布、季节性数据
-   - 适用：CPU、内存等近似正态的指标
-
-2. EWMA (指数加权移动平均):
-   - 原理：对近期数据赋予更高权重，检测趋势变化
-   - 公式：EWMA_t = α * x_t + (1-α) * EWMA_{t-1}
-   - α (平滑因子)：越大对近期越敏感
-   - 适用：检测缓慢漂移、趋势变化
-
-3. Isolation Forest:
-   - 原理：随机切割特征空间，异常点更容易被隔离（路径更短）
-   - 优点：无需假设分布，适合高维数据
-   - 缺点：需要调参 contamination
-   - 适用：多维指标联合异常检测
-
-4. Prophet (可选):
-   - 原理：分解时序为趋势+季节性+节假日效应
-   - 优点：自动处理季节性和节假日
-   - 适用：有明显周期性的业务指标（QPS、订单量）
-
-面试高频问题：
-Q: "静态阈值和动态阈值的区别？"
-A: 静态阈值是固定的（如 CPU>80%），无法适应业务波动（如大促期间 CPU 本来就高）。
-   动态阈值根据历史数据自动学习正常范围，能适应季节性和趋势变化。
-
-Q: "多种算法如何协作？"
-A: 投票机制 — 至少 2/3 算法同时判定为异常才报警，减少误报。
-"""
+"""单指标时序检测与多数投票。异常点不参与训练由调用方保证。"""
 
 import logging
 from dataclasses import dataclass
@@ -131,7 +97,14 @@ class IsolationForestDetector:
     def __init__(self, contamination: float = 0.05):
         self._contamination = contamination
 
-    def detect(self, values: list[float], current: float) -> AnomalyResult:
+    def fit(self, values):
+        from sklearn.ensemble import IsolationForest
+
+        return IsolationForest(
+            contamination=self._contamination, random_state=42, n_estimators=100,
+        ).fit(np.asarray(values).reshape(-1, 1))
+
+    def detect(self, values: list[float], current: float, model=None) -> AnomalyResult:
         if len(values) < 20:
             return AnomalyResult(
                 is_anomaly=False, score=0.0, algorithm="isolation_forest",
@@ -139,22 +112,11 @@ class IsolationForestDetector:
                 detail="Insufficient data points (need >= 20)",
             )
 
-        from sklearn.ensemble import IsolationForest
-
-        data = np.array(values).reshape(-1, 1)
+        clf = self.fit(values) if model is None else model
         current_arr = np.array([[current]])
-
-        clf = IsolationForest(
-            contamination=self._contamination,
-            random_state=42,
-            n_estimators=100,
-        )
-        clf.fit(data)
-
-        prediction = clf.predict(current_arr)
         score = float(-clf.decision_function(current_arr)[0])
 
-        is_anomaly = bool(prediction[0] == -1)
+        is_anomaly = score > 0
 
         return AnomalyResult(
             is_anomaly=is_anomaly,
@@ -163,7 +125,7 @@ class IsolationForestDetector:
             threshold=self._contamination,
             current_value=current,
             expected_value=round(float(np.median(values)), 3),
-            detail=f"anomaly_score={score:.3f}, prediction={prediction[0]}",
+            detail=f"anomaly_score={score:.3f}, prediction={-1 if is_anomaly else 1}",
         )
 
 
@@ -192,11 +154,10 @@ class MultiDimensionalIFDetector:
         )
         clf.fit(data)
 
-        prediction = clf.predict(current_arr)
         score = float(-clf.decision_function(current_arr)[0])
 
         return AnomalyResult(
-            is_anomaly=bool(prediction[0] == -1),
+            is_anomaly=score > 0,
             score=round(score, 3),
             algorithm="multi_dim_if",
             threshold=self._contamination,
@@ -207,25 +168,16 @@ class MultiDimensionalIFDetector:
 
 
 class EnsembleDetector:
-    """集成异常检测器 — 多算法投票
-
-    面试要点：
-    - 投票机制：至少 K/N 个算法同意才判定异常
-    - 减少误报（False Positive）
-    - 不同算法互补：3-sigma 检测突变，EWMA 检测漂移，IF 检测单指标离群点
-    """
+    """两个轻量检测器逐点重算，调用方可以复用当前序列的森林。"""
 
     def __init__(self, min_votes: int = 2):
-        self._detectors = [
-            ThreeSigmaDetector(sigma_multiplier=3.0),
-            EWMADetector(alpha=0.3, threshold=3.0),
-            IsolationForestDetector(contamination=0.05),
-        ]
+        self._detectors = [ThreeSigmaDetector(), EWMADetector()]
+        self.forest = IsolationForestDetector()
         self._min_votes = min_votes
 
-    def detect(self, values: list[float], current: float) -> tuple[bool, float, list[AnomalyResult]]:
-        """返回 (是否异常, 最大异常分数, 各算法结果)"""
+    def detect(self, values: list[float], current: float, forest=None) -> tuple[bool, float, list[AnomalyResult]]:
         results = [d.detect(values, current) for d in self._detectors]
+        results.append(self.forest.detect(values, current, forest))
         votes = sum(1 for r in results if r.is_anomaly)
         max_score = max((r.score for r in results), default=0.0)
 

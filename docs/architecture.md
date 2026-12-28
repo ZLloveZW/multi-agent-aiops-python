@@ -28,11 +28,24 @@ flowchart TD
     E -->|失败且不可逆| H
 ```
 
+## 源码分工
+
+| 工作 | 代码位置 |
+| --- | --- |
+| 监控投票、告警指纹、时间窗口和调用链聚合 | [监控 Agent](../python/agents/monitor_agent.py) |
+| 读取整组告警、拓扑 BFS 找出未告警的下游依赖、核验每条工具引用 | [诊断适配器](../python/agents/rca_agent.py) 与 [HTTP 协议](../python/core/holmes.py) |
+| ReAct 式多轮调查与内置 Prometheus 工具 | [HolmesGPT 0.49.0 运行时](../third_party/holmesgpt/) · [上游版本](https://github.com/HolmesGPT/holmesgpt/tree/9b3654e2c05f10637bf9bb7cee6883762ed59b8d) · [Apache-2.0](../third_party/holmesgpt/LICENSE) |
+| 只读 MCP 工具及八个排障技能 | [MCP Server](../python/integration/ops_mcp.py) · [Skills](../python/skills/) · [加载入口](../python/integration/holmes_runtime.py) |
+| 诊断评测、LLM-as-a-Judge 与报告 | [项目场景及评测入口](../python/evaluation/) · [HolmesGPT 原生评测框架和完整用例库](../third_party/holmesgpt/tests/llm/) |
+| 根据核验结果制定 Playbook、评估风险、等待审批、执行与回滚 | [自愈 Agent](../python/agents/heal_agent.py) 与 [沙箱](../python/core/remediation.py) |
+
 ## 监控与关联
 
 - 以服务、指标和稳定标签划分序列。Trace、Span、请求 ID 和时间戳不参与历史划分。默认最多保留 10,000 条序列，每条最多 120 个正常点，冷启动先收集 20 个点。
 - 先对历史计算 3σ、EWMA 和一维孤立森林，再用待测值投票。至少两票才触发。方差接近零时标准差下限取基线绝对值的 0.5% 与 1e-8 的较大者。异常值不更新基线。该实现尚未学习周期性，持续的业务水平迁移可能需要重建基线。
-- 指纹包含序列、异常方向和 Trace ID。首发后 60 秒内相同指纹累加次数。默认静默期从首发算起 300 秒，窗口关闭后再收到静默期内的同指纹告警，返回原事件 ID 和 `suppressed`。
+- 指纹包含序列、异常方向和 Trace ID。首发后 60 秒内相同指纹累加次数，保留首值、最新值、最极端的值和最后观测时间。默认静默期从首发算起 300 秒，窗口关闭后再收到静默期内的同指纹告警，返回原事件 ID 和 `suppressed`。
+- 孤立森林按序列复用，默认新增 20 个正常点后重训，最多缓存最近使用的 128 个模型。可设置 `AIOPS_FOREST_REFRESH_POINTS` 与 `AIOPS_FOREST_CACHE_SIZE`。3σ 和 EWMA 仍逐点计算。
+- 默认同一序列、同一 Trace 连续 3 个正常点后解除静默，可用 `AIOPS_RECOVERY_POINTS` 调整。窗口内全部恢复则记为 `recovered`，保留最近 256 个此类事件供查询。部分恢复时只将仍在告警的项目送往诊断。窗口外的恢复不撤销已经创建的审批。
 - 先隔离租户、集群、命名空间及环境。有 Trace 时要求一致，仅一方提供 Trace 不合并。双方都未提供时，检查新服务与组内每一项是否沿调用方向可达，避免共享上游的两条支路被桥接。可达性只是一种启发式关联。
 - 窗口按服务端接收时间计算，区间包含左端点，排除右端点。后台在每轮处理结束后间隔 0.5 秒检查到期窗口。每次指标接入也会检查。基线、静默期、未关闭窗口和正在发往 HolmesGPT 的调查在进程内，重启后丢失。请用一个 worker 和同一个业务环境。
 
@@ -44,28 +57,30 @@ flowchart TD
 
 [HolmesGPT 适配器](holmesgpt.md) 比对工具调用 ID、返回状态与引用原文，要求至少一条引用出现完整目标名。只有结构化结果为 `confirmed`、目标在候选内、置信度达到配置门槛（默认 0.7）且动作在白名单中才进入计划阶段。模型置信度没有经过概率校准。引用核验可以检查出处，无法单独证明因果。接口异常和证据不足时，审计记录转人工的原因，禁用旧规则兜底。
 
+[证据一致性检查](../python/core/evidence.py)会对比同服务、同版本的 CPU、内存和错误率百分比，偏差超过 1 个百分点或出现明确的回退否定证据时返回 `contradictory_evidence`。检查包含模型没有引用的成功观测。版本缺失只与同样缺失版本的读数比较。无法识别的表述和复杂因果关系仍需人工判断。
+
 自愈对目标做反向 BFS，沿调用方方向多跳去重。分子包含目标及可达调用方，分母为图中的服务和依赖组件，排除主机等节点。未知目标转人工。订单服务示例包含网关和订单两个节点，影响比例为 2/11，支付服务为 3/11。
 
-默认使用内存演示图。设置 `AIOPS_USE_NEO4J=true` 以及 `AIOPS_NEO4J_URI`、`AIOPS_NEO4J_USER`、`AIOPS_NEO4J_PASSWORD` 后，API 启动时只读加载 `(:Service)-[:DEPENDS_ON]->(:Service)` 和孤立 Service。服务名取 `name`。使用独立的只读账号。运行中若图谱发生改变，需重启刷新快照。
+默认使用内存演示图。设置 `AIOPS_USE_NEO4J=true` 以及 `AIOPS_NEO4J_URI`、`AIOPS_NEO4J_USER`、`AIOPS_NEO4J_PASSWORD` 后，API 启动时只读加载 `(:Service)-[:DEPENDS_ON]->(:Service)` 和孤立 Service。服务名取 `name`。使用独立的只读账号。运行时定期刷新快照。也可叠加 CMDB 和调用链，详见[拓扑更新与业务验证](operations.md)。
 
 ## 自愈决策
 
 | 维度 | 权重 | 数据来源 |
 | --- | --- | --- |
 | 影响范围 | 30% | 反向 BFS 的节点占比 |
-| 操作类型 | 25% | 七种 Playbook 的固有风险 |
-| 变更时间 | 20% | UTC 小时 8 至 22 取 0.1，其余取 0.3 |
+| 操作类型 | 25% | Playbook 的固有风险除以 0.6，最大取 1 |
+| 变更时间 | 20% | UTC 小时 8 至 22 取 0，其余取 0.25 |
 | 历史风险 | 15% | 同服务同动作最近 50 次执行的失败比例，无记录时取 0.1 |
 | 服务关键度 | 10% | 服务权重表，未知权重取 0.5 |
 
-分数不超过 0.3 为 L0，大于 0.3 且不超过 0.6 为 L1，超过 0.6 为 L2。与 Playbook 最低等级取高。影响比例超过 `AIOPS_BLAST_RADIUS_MAX_PERCENT`（默认 0.2）直接转 L2。L2 不进入执行器。
+分数不超过 0.3 为 L0，大于 0.3 且不超过 0.5 为 L1，超过 0.5 为 L2。与 Playbook 最低等级取高。影响比例超过 `AIOPS_BLAST_RADIUS_MAX_PERCENT`（默认 0.2）直接转 L2。L2 不进入执行器。以上为沙箱策略，尚未按生产故障率校准。订单服务白天执行版本回退，影响占比 19%、历史失败率 100% 时，五项加权得 0.547，即使影响范围未超限也会升级为 L2。
 
 预演读取版本和原值，检查白名单、动作、可回退版本、重复变更和副本上限。L1 通过 `interrupt()` 等待审批。SHA-256 摘要绑定事件、目标、动作、参数、影响列表、风险与等级。审批接口校验口令、等待状态和摘要，随后调用 `Command(resume=...)`。恢复后复核 HolmesGPT 证据标识、目标、动作及当前置信度门槛，再重算影响范围与风险等级。缺少 HolmesGPT 证据的旧版方案不能继续执行。执行器在事务内再次核对版本和参数。条件已变化时停止执行。审批通过不能单独关闭事件。
 
 ## 执行边界
 
 - 默认 `AIOPS_STATE_DB=aiops.sqlite`。同一 SQLite 文件保存 LangGraph 检查点、事件审计、模拟资源、执行记录和熔断状态。审计是应用级记录，不能替代独立合规日志。
-- 仅沙箱可写。按事件 ID 和摘要防止重复执行。验证包含资源回读以及可选的本地探针。探针在 SQLite 写事务内运行，应在本地快速完成。只有验证通过才进入 `resolved`。
+- 仅沙箱可写。按事件 ID 和摘要防止重复执行。验证包含资源回读以及可选的[业务健康探针](operations.md)。探针在 SQLite 写事务内运行，应在本地快速完成。只有验证通过才进入 `resolved`。
 - 验证失败且动作可逆时恢复原值并增加版本，状态为 `rolled_back`。重启实例不可逆，验证失败后记录 `verification_failed`，交给人工。拒绝、失效、熔断、预演失败均不算成功。
 - 同服务同动作连续失败 5 次，暂停 60 秒。冷却结束后在 SQLite 写事务内串行试探。成功清零，失败再次熔断。配置为 `AIOPS_CIRCUIT_BREAKER_THRESHOLD` 和 `AIOPS_CIRCUIT_BREAKER_TIMEOUT`。
 - API 默认只适合可信本地网络。审批使用共享值班口令，查询接口没有用户鉴权。未对接线上集群写入、持续拉取 Prometheus 或生产业务恢复率评估。

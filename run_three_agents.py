@@ -6,6 +6,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import venv
 from pathlib import Path
@@ -42,6 +43,7 @@ def run_api(port, auto_skills=False):
     holmes_env["HOLMES_CONFIGPATH_DIR"] = str(config)
     if holmes_env.get("OPS_CMDB_FILE"):
         holmes_env["OPS_CMDB_FILE"] = str(Path(holmes_env["OPS_CMDB_FILE"]).expanduser().resolve(strict=True))
+    holmes_env.pop("OPS_SKILL_TEMPORARY_DEMO", None)
     if auto_skills:
         holmes_env["OPS_LEARNED_SKILLS"] = str(config / "learned-skills")
     else:
@@ -113,7 +115,10 @@ def main():
         action="store_true",
         help="With --eval only, call paid OpenAI models for diagnosis and judging",
     )
-    p.add_argument("--auto-skills", action="store_true", help="Enable automatic, isolated local Skill writes with --serve")
+    p.add_argument("--demo", choices=["approve", "reject", "rollback"],
+                   help="Replay one incident using only the lightweight application environment")
+    p.add_argument("--compare", action="store_true", help="With --eval, repeat without project Skills")
+    p.add_argument("--auto-skills", action="store_true", help="Stage Skill candidates for review with --serve")
     p.add_argument("--skill-demo", action="store_true", help="Exercise three disclosure levels, create and patch offline")
     p.add_argument("--evolve-skills", action="store_true", help="Generate and replay Skill changes locally")
     p.add_argument("--export-skills", type=Path, help="Export a replayed catalog for review")
@@ -124,21 +129,30 @@ def main():
     args = p.parse_args()
     if args.auto_skills and not args.serve:
         p.error("--auto-skills requires --serve")
+    if args.compare and not args.eval:
+        p.error("--compare requires --eval")
     if args.live and not args.eval:
         p.error("--live requires --eval")
     if args.report and not (args.eval or args.evolve_skills or args.skill_demo):
         p.error("--report requires --eval, --evolve-skills or --skill-demo")
     if (args.export_skills or args.candidates or args.scenarios) and not args.evolve_skills:
         p.error("Skill options require --evolve-skills")
-    if sum((args.eval, args.serve, args.collect_evals, args.evolve_skills, args.skill_demo)) > 1:
+    if sum((args.eval, args.serve, args.collect_evals, args.evolve_skills, args.skill_demo, bool(args.demo))) > 1:
         p.error("Choose one run mode")
     if args.live and not os.getenv("OPENAI_API_KEY", "").strip():
         p.error("Live evaluation needs OPENAI_API_KEY. Omit --live to run with local fixtures.")
     if args.setup:
         install(AIOPS, "-r", "python/requirements-core.txt")
-        install(HOLMES, "-e", "third_party/holmesgpt")
+        if not args.demo:
+            install(HOLMES, "-e", "third_party/holmesgpt")
         if args.eval or args.collect_evals:
             install(HOLMES, "-r", "python/evaluation/requirements.txt")
+    if args.demo:
+        if not AIOPS.is_file():
+            p.error("Use --setup with --demo on the first run")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AIOPS_")}
+        with tempfile.TemporaryDirectory() as work:
+            return subprocess.call([str(AIOPS), str(APP / "demo.py"), args.demo], cwd=work, env=env)
     if not AIOPS.is_file() or not HOLMES.is_file():
         p.error("Run python run_three_agents.py --setup with Python 3.12 first")
     if args.skill_demo:
@@ -162,6 +176,8 @@ def main():
         cmd = [str(AIOPS), "-m", "evaluation.run", "--python", str(HOLMES)]
         if args.live:
             cmd.append("--live")
+        if args.compare:
+            cmd.append("--compare")
         if args.report:
             cmd.extend(["--report", str(args.report.absolute())])
         return subprocess.call(cmd, cwd=APP)

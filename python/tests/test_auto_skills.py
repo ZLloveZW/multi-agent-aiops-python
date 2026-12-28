@@ -219,3 +219,39 @@ def test_auto_replay_matches_published_guides():
         assert row["action"] == ("patch" if row["name"] in seeds else "create")
         assert digest(active[row["name"]]) == row["sha256"]
         assert (row["positive"], row["negative"]) == ("confirmed", "manual_review")
+
+
+def test_unreviewed_guide_is_isolated_and_rollback_restores_seed(tmp_path):
+    from integration.skill_review import ReviewStore
+
+    store = ReviewStore(SKILLS, tmp_path / "private")
+    old = store.session()
+    name = "cpu-saturation"
+    text = old.view(name)
+    old.manage("patch", name, old_text="Compare CPU", new_text="Contrast CPU")
+    assert store.session().view(name) == text
+    with store.journal() as db:
+        key = db.execute("SELECT id FROM revisions").fetchone()[0]
+    _, preview = store.preview(key)
+    with pytest.raises(Rejected):
+        store.publish(key, {name: "different"})
+    store.publish(key, preview)
+    assert store.session().view(name) == text.replace("Compare CPU", "Contrast CPU")
+    assert old.view(name) == text
+    with pytest.raises(Rejected):
+        store.publish(key, preview)
+    store.rollback(key)
+    assert store.session().view(name) == text
+
+
+@pytest.mark.asyncio
+async def test_no_replay_means_no_publication(tmp_path):
+    from evaluation.review_skill import replay
+    from integration.skill_review import ReviewStore
+
+    store = ReviewStore(SKILLS, tmp_path / "private")
+    key = store.commit("retry-wave", None, guide())
+    name, preview = store.preview(key)
+    with pytest.raises(ValueError, match="No supported cross-check"):
+        await replay(None, tmp_path, name, preview)
+    assert name not in store.session().guides

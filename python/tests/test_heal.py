@@ -1,9 +1,6 @@
 import asyncio
 
 import pytest
-from fastapi.testclient import TestClient
-from pydantic import SecretStr
-
 from agents.heal_agent import ApprovalConflict
 from agents.heal_policy import L0, L1, L2, RiskScorer
 from api.main import app
@@ -12,8 +9,10 @@ from core.event_bus import InMemoryEventBus
 from core.knowledge_graph import InMemoryKnowledgeGraph
 from core.orchestrator import Orchestrator
 from core.remediation import Sandbox
+from fastapi.testclient import TestClient
 from integration.replay import replay
 from models.events import EventType, IncidentState, RCAEvent
+from pydantic import SecretStr
 
 
 @pytest.fixture
@@ -76,7 +75,7 @@ def test_reverse_bfs_cycle_and_hosts():
 
 def test_policy_floor_and_weights():
     level, score, factors = RiskScorer.assess("order-service", "scale_up", 0.2, 14, 0.1, 0.2)
-    assert level == L0 and score == pytest.approx(0.2225) and len(factors) == 5
+    assert level == L0 and score == pytest.approx(0.2275) and len(factors) == 5
     assert RiskScorer.assess("test", "rollback", 0.01, 14, 0, 0.2)[0] == L1
     assert RiskScorer.assess("test", "scale_up", 0.21, 14, 0, 0.2)[0] == L2
     assert RiskScorer.assess("order-service", "scale_up", 0.2, 14, 1, 0.2)[0] == L1
@@ -310,3 +309,41 @@ async def test_threshold_change_blocks_resume(flow):
     final = await flow.resume(pending.incident_id, **decision(pending))
     assert final.status == "stale"
     assert flow.heal.executor.db.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
+
+
+def test_weighted_risk_alone_can_require_manual_review():
+    level, score, factors = RiskScorer.assess("order-service", "rollback", 0.19, 14, 1, 0.2)
+    assert score > 0.5 and level == L2
+    assert all(0 <= value <= 1 for value in factors.values())
+    with pytest.raises(ValueError):
+        RiskScorer.assess("orders", "rollback", -0.1, 14, 1, 0.2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("override,expected", [
+    ({}, "resolved"), ({"service": "other"}, "rolled_back"),
+    ({"observed_at": 99}, "rolled_back"), ({"observed_at": 101}, "rolled_back"),
+    ({"requests": 0}, "rolled_back"), ({"error_rate": 0.03}, "rolled_back"),
+    ({"p99_ms": 1100}, "rolled_back"), ({"p99_ms": "500"}, "rolled_back"),
+    (None, "rolled_back"),
+])
+async def test_post_change_health(config, override, expected):
+    import httpx
+
+    def observe(request):
+        assert request.url.params["service"] == "order-service"
+        if override is None:
+            raise httpx.ReadTimeout("unavailable")
+        sample = {"service": "order-service", "observed_at": 100, "requests": 10, "error_rate": 0, "p99_ms": 100}
+        return httpx.Response(200, json={**sample, **override})
+
+    config = Settings(state_db=config.state_db, health_probe_url="http://probe.invalid/sample")
+    sandbox = Sandbox(config.state_db, config, clock=lambda: 100)
+    sandbox.probe.transport = httpx.MockTransport(observe)
+    flow = Orchestrator(InMemoryEventBus(), config=config, executor=sandbox)
+    try:
+        result = await flow.heal.process(case("scale_up"))
+        assert result.status == expected
+        assert sandbox.snapshot("order-service", "replicas")[0] == (3 if expected == "resolved" else 2)
+    finally:
+        flow.close()

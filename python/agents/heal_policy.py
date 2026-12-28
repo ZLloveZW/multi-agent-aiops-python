@@ -50,14 +50,16 @@ class RiskScorer:
     @classmethod
     def assess(cls, service, action, radius, hour, history, limit):
         playbook = REMEDIATION_PLAYBOOKS[action]
+        if not (0 <= radius <= 1 and 0 <= history <= 1 and 0 <= hour < 24):
+            raise ValueError("invalid risk inputs")
         factors = {
             "impact": radius,
-            "operation": playbook.risk,
-            "time": 0.1 if 8 <= hour <= 22 else 0.3,
+            "operation": min(playbook.risk / 0.6, 1.0),
+            "time": 0.0 if 8 <= hour <= 22 else 0.25,
             "history": history,
             "criticality": cls.criticality.get(service, 0.5),
         }
         score = round(sum(factors[k] * w for k, w in cls.weights.items()), 6)
-        dynamic = L2 if radius > limit or score > 0.6 else L1 if score > 0.3 else L0
+        dynamic = L2 if radius > limit or score > 0.5 else L1 if score > 0.3 else L0
         level = max(playbook.level, dynamic, key=(L0, L1, L2).index)
         return level, score, factors

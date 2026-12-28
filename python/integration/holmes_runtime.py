@@ -71,7 +71,8 @@ def serve(port):
         sys.path.insert(1, str(project))
         from integration.skill_tools import register
 
-        register(server, Path(os.getenv("OPS_SKILLS_DIR", project / "skills")), Path(overlay))
+        register(server, Path(os.getenv("OPS_SKILLS_DIR", project / "skills")), Path(overlay),
+                 fixture=os.getenv("OPS_SKILL_TEMPORARY_DEMO") == "1")
     print(f"HolmesGPT source loaded from {SOURCE}", flush=True)
     uvicorn.run(server.app, host="127.0.0.1", port=port, log_level="warning")
 

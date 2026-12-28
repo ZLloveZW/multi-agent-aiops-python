@@ -4,9 +4,6 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from pydantic import ValidationError
-
 from agents.rca_agent import topology_context
 from api import main
 from config.settings import Settings
@@ -14,8 +11,10 @@ from core.event_bus import InMemoryEventBus
 from core.holmes import HolmesClient
 from core.knowledge_graph import create_demo_knowledge_graph
 from core.orchestrator import Orchestrator
+from fastapi.testclient import TestClient
 from integration.replay import example
 from models.events import AlertEvent, IncidentState, Severity
+from pydantic import ValidationError
 
 
 @pytest.fixture
@@ -275,3 +274,53 @@ def test_api_does_not_use_demo_response_when_unconfigured(cfg, monkeypatch):
     with TestClient(main.app) as client:
         stored = client.get(prefix + "/" + s["incident_id"]).raise_for_status().json()
         assert stored["status"] == "manual_review" and not stored["rca"]["suggested_actions"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("log,claim,block", [
+    ("order-service v3 CPU=41%, v2 CPU=41%", "v3 CPU=95%, v2 CPU=41%", True),
+    ("order-service v3 CPU=95%, v2 CPU=41%", "v3 CPU=95%, v2 CPU=41%", False),
+    ("order-service no regression", "version regression", True),
+    ("order-service no regression", "no regression", False),
+])
+async def test_contradictory_quote_stops_auto_heal(cfg, log, claim, block):
+    res = example()
+    answer = json.loads(res["analysis"])
+    answer.update(root_cause=claim, action="scale_up")
+    answer["evidence"][0]["quote"] = log
+    res["analysis"] = json.dumps(answer)
+    res["tool_calls"][0]["result"]["data"] = log
+    flow = make_flow(cfg, lambda _: httpx.Response(200, json=res))
+    try:
+        case = await flow.run()
+        if block:
+            assert case.status == "manual_review" and case.heal_event is None
+            assert case.rca_event.metadata["reason"] == "contradictory_evidence"
+            assert not case.rca_event.suggested_actions
+            assert flow.heal.executor.snapshot("order-service", "replicas") == (2, 0)
+        else:
+            assert case.status == "resolved"
+    finally:
+        flow.close()
+
+
+@pytest.mark.parametrize("service,release,value,conflict", [
+    ("order-service", "v3", "41", True),
+    ("order-service", "v2", "41", False),
+    ("other", "v3", "41", False),
+    ("order-service", "v3", "94.5", False),
+])
+def test_uncited_metric_is_scoped_by_service_and_version(service, release, value, conflict):
+    from core.evidence import check_consistency
+    from core.holmes import Diagnosis, InvestigationError
+
+    report = Diagnosis.model_validate_json(example()["analysis"])
+    report.root_cause = "v3 CPU=95%"
+    row = {"metric": {"service": service, "release": release, "__name__": "cpu_usage_percent"},
+           "value": [1, value]}
+    calls = [{"tool_name": "mcp__ops_metric", "result": {"status": "success", "data": json.dumps([row])}}]
+    if conflict:
+        with pytest.raises(InvestigationError, match="contradictory_evidence"):
+            check_consistency(report, calls)
+    else:
+        check_consistency(report, calls)

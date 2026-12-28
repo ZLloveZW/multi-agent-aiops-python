@@ -211,6 +211,7 @@ def server(binary, script, work, *, handler=Fixtures, live_model=None, skill_roo
         )
         if overlay is not None:
             env["OPS_LEARNED_SKILLS"] = str(overlay.resolve())
+            env["OPS_SKILL_TEMPORARY_DEMO"] = "1"
         if skill_root is not None:
             env["OPS_SKILLS_DIR"] = str(skill_root.resolve())
         from integration.holmes_runtime import local_holmes
@@ -227,10 +228,9 @@ def api_restart(cfg):
     """Submit samples through FastAPI and recover the same plan on a second app lifespan."""
     from unittest.mock import patch
 
+    import api.main as api
     from fastapi.testclient import TestClient
     from pydantic import SecretStr
-
-    import api.main as api
 
     approval = secrets.token_hex(20)
     cfg.approval_token = SecretStr(approval)

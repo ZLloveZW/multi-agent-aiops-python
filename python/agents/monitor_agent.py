@@ -6,19 +6,25 @@ import json
 from collections import OrderedDict, deque
 from datetime import datetime, timedelta
 
-from agents.base_agent import BaseAgent
 from config.settings import settings
 from core.clock import utcnow
 from core.knowledge_graph import create_demo_knowledge_graph
-from models.events import AgentType, AlertEvent, IncidentState, Severity
+from models.events import (
+    AgentType,
+    AlertEvent,
+    AlertStatus,
+    EventType,
+    IncidentState,
+    Severity,
+)
 from models.time_series import EnsembleDetector
+
+from agents.base_agent import BaseAgent
 
 
 def series_key(service, metric, labels):
     # Trace 随请求变化，不能用于划分时序基线。
-    stable = {
-        k: v for k, v in labels.items() if k not in {"trace_id", "span_id", "request_id", "timestamp"}
-    }
+    stable = {k: v for k, v in labels.items() if k not in {"trace_id", "span_id", "request_id", "timestamp"}}
     raw = json.dumps([service, metric, stable], sort_keys=True).encode()
     return hashlib.sha256(raw).hexdigest()
 
@@ -33,8 +39,58 @@ class MonitorAgent(BaseAgent):
         self.clock = clock
         self.capacity = config.history_points
         self.history = OrderedDict()
+        self.forests = OrderedDict()
+        self.refresh = config.forest_refresh_points
+        self.forest_limit = config.forest_cache_size
+        self.recovery_points = config.recovery_points
+        self.normal_streak = {}
+        self.recovered = OrderedDict()
         self.pending: dict[str, IncidentState] = {}
         self.recent: dict[str, tuple[datetime, str]] = {}
+
+    async def _detect(self, key, samples, current):
+        values = list(samples)
+        forest, accepted = self.forests.pop(key, (None, 0))
+        if forest is None or accepted >= self.refresh:
+            forest = await asyncio.to_thread(self.detector.forest.fit, values)
+            accepted = 0
+        result = await asyncio.to_thread(self.detector.detect, values, current, forest)
+        self.forests[key] = (forest, accepted + int(not result[0]))
+        if len(self.forests) > self.forest_limit:
+            self.forests.popitem(last=False)
+        return result
+
+    def _expire(self, now):
+        for fp, (until, incident) in list(self.recent.items()):
+            if until <= now and incident not in self.pending:
+                del self.recent[fp]
+                self.normal_streak.pop(fp, None)
+
+    def _normal(self, fp, now):
+        if fp not in self.recent:
+            return
+        count = self.normal_streak.get(fp, 0) + 1
+        if count < self.recovery_points:
+            self.normal_streak[fp] = count
+            return
+        self.normal_streak.pop(fp, None)
+        _, incident = self.recent.pop(fp)
+        group = self.pending.get(incident)
+        if group is None:
+            return  # 已送审的计划有独立生命周期，不改写历史事件。
+        for alert in group.alerts:
+            if alert.fingerprint == fp:
+                alert.status = AlertStatus.RESOLVED
+                alert.event_type = EventType.ALERT_RESOLVED
+                alert.metadata["recovered_at"] = now.isoformat()
+                group.record("recovered", fingerprint=fp)
+        active = [a for a in group.alerts if a.status == AlertStatus.FIRING]
+        group.related_services = list(dict.fromkeys(a.target_service for a in active))
+        if not active:
+            group.status = "recovered"
+            self.recovered[incident] = self.pending.pop(incident)
+            if len(self.recovered) > 256:
+                self.recovered.popitem(last=False)
 
     def _related(self, group, alert):
         first = group.alert_event
@@ -52,13 +108,16 @@ class MonitorAgent(BaseAgent):
 
     def _aggregate(self, state, alert):
         now = alert.timestamp
-        self.recent = {k: v for k, v in self.recent.items() if v[0] > now}
         for group in self.pending.values():
             if now - group.alert_event.timestamp >= self.window:
                 continue
             for previous in group.alerts:
-                if previous.fingerprint == alert.fingerprint:
+                if previous.fingerprint == alert.fingerprint and previous.status == AlertStatus.FIRING:
                     previous.occurrences += 1
+                    meta = previous.metadata
+                    meta.update(last_seen=now.isoformat(), latest=alert.metric_value)
+                    extreme = max if meta["direction"] == "high" else min
+                    meta["peak"] = extreme(meta["peak"], alert.metric_value)
                     return group
         if alert.fingerprint in self.recent:
             state.incident_id = self.recent[alert.fingerprint][1]
@@ -87,7 +146,14 @@ class MonitorAgent(BaseAgent):
     def pop_ready(self):
         now = self.clock()
         ready = [i for i, s in self.pending.items() if now - s.alert_event.timestamp >= self.window]
-        return [self.pending.pop(i) for i in ready]
+        result = []
+        for incident in ready:
+            case = self.pending.pop(incident)
+            case.alerts = [a for a in case.alerts if a.status == AlertStatus.FIRING]
+            case.alert_event = case.alerts[0]
+            result.append(case)
+        self._expire(now)
+        return result
 
     async def process(self, state: IncidentState) -> IncidentState:
         data = state.metadata.pop("metric_data", None)
@@ -102,19 +168,28 @@ class MonitorAgent(BaseAgent):
         samples = self.history.setdefault(key, deque(maxlen=self.capacity))
         self.history.move_to_end(key)
         if len(self.history) > 10000:
-            self.history.popitem(last=False)
+            old_key, _ = self.history.popitem(last=False)
+            self.forests.pop(old_key, None)
         if len(samples) < 20:
             samples.append(current)
             state.status = "warming_up"
             return state
-        abnormal, score, results = await asyncio.to_thread(self.detector.detect, list(samples), current)
+        abnormal, score, results = await self._detect(key, samples, current)
+
+        def identify(direction):
+            return hashlib.sha256(f"{key}:{trace or ''}:{direction}".encode()).hexdigest()
+
         if not abnormal:
             samples.append(current)
+            for side in ("high", "low"):
+                self._normal(identify(side), received_at)
             state.status = "normal"
             return state
         # 异常样本不回填。跨 Trace 不共用静默期。
         direction = "high" if current > results[0].expected_value else "low"
-        fingerprint = hashlib.sha256(f"{key}:{trace or ''}:{direction}".encode()).hexdigest()
+        for side in ("high", "low"):
+            self.normal_streak.pop(identify(side), None)
+        fingerprint = identify(direction)
         alert = AlertEvent(
             alert_name="anomaly_" + metric,
             target_service=service,
@@ -129,6 +204,9 @@ class MonitorAgent(BaseAgent):
             severity=Severity.CRITICAL if score > 5 else Severity.HIGH if score > 4 else Severity.MEDIUM,
             metadata={
                 "direction": direction,
+                "peak": current,
+                "latest": current,
+                "last_seen": received_at.isoformat(),
                 "score": score,
                 "expected": {r.algorithm: r.expected_value for r in results},
             },
